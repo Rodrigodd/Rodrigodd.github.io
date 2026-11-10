@@ -852,6 +852,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arborium",
+ "cc",
  "chrono",
  "comrak",
  "grass",
@@ -863,6 +864,7 @@ dependencies = [
  "serde_yaml",
  "tiny_http",
  "toml",
+ "tree-sitter-language",
  "walkdir",
 ]
 

@@ -30,6 +30,8 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
 - `templates/`: [minijinja](https://docs.rs/minijinja) templates.
 - `sass/`: the stylesheet, including the vendored [minima](https://github.com/jekyll/minima) theme.
 - `static/`: files copied as they are (images, favicon, ...).
+- `grammars/`: vendored tree-sitter grammars for code highlighting, for
+  languages arborium doesn't ship. Compiled by `build.rs`.
 - `src/`: the generator:
   - `markdown.rs`: Markdown to HTML, using [comrak](https://docs.rs/comrak);
   - `highlight.rs`: syntax highlighting with [arborium](https://github.com/bearcove/arborium)

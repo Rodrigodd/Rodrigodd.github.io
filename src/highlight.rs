@@ -1,18 +1,29 @@
 //! Syntax highlighting of code blocks, using arborium (tree-sitter grammars).
 //!
 //! Languages are enabled by the `lang-*` features of arborium in Cargo.toml.
-//! Languages that arborium doesn't support may have a highlighter in
-//! `fallback.rs`; code in other languages is rendered as plain text.
+//! Languages that arborium doesn't ship may have a vendored tree-sitter grammar
+//! in `grammars/` (registered here, like `linkerscript.rs`), or a hand-written
+//! highlighter in `fallback.rs`; code in other languages is rendered as plain
+//! text.
 
 mod fallback;
+mod linkerscript;
 
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::Result;
-use arborium::Highlighter;
 use arborium::theme::builtin;
+use arborium::{GrammarStore, Highlighter};
 
-static HIGHLIGHTER: LazyLock<Mutex<Highlighter>> = LazyLock::new(|| Mutex::new(Highlighter::new()));
+static HIGHLIGHTER: LazyLock<Mutex<Highlighter>> = LazyLock::new(|| {
+    let store = Arc::new(GrammarStore::new());
+    let grammar = linkerscript::grammar().expect("compiling linkerscript grammar");
+    let grammar = Arc::new(grammar);
+    for name in linkerscript::NAMES {
+        store.insert(*name, grammar.clone());
+    }
+    Mutex::new(Highlighter::with_store(store))
+});
 
 pub fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
