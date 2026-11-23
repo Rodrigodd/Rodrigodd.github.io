@@ -6,7 +6,7 @@ date:   2026-11-08 14:00:00 -0300
 
 > [!TODO]
 > - read ld documentation.
-> - check if I didn't explain that the section addresses are only used by the programmin tool.
+> - check if I didn't explain that the section addresses are only used by the programing tool.
 > - remove the bss_start, etc. symbols from the first linkerscript
 > - render footnotes bleow the current paragraph, and add a lot more of them.
 > - add PIC32CM PL10 pinout image somewhere.
@@ -92,7 +92,7 @@ cargo build --target thumbv6m-none-eabi
 This will generate a ELF file in `target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch`! We can use `readelf` and `objdump` to inspect that the file was correctly generated to our target:
 
 ```
-$ readelf --header --arch-specific target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
+$ readelf -hA target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 ELF Header:
   Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
   Class:                             ELF32
@@ -133,7 +133,7 @@ File Attributes
   Tag_ABI_FP_16bit_format: IEEE 754
 ```
 
-In the ELF header we see `Machine: ARM` and in the ARM_ATTRIBUTE section we see `Tag_CPU_arch: v6S-M`, which refers to the ARMv6-M ISA (plus *OS extensions*, which is the default in Rust). (TODO maybe remove the OS extensions mention here, it may also be the default for LLVM) 
+In the ELF header we see `Machine: ARM` and in the ARM_ATTRIBUTE section we see `Tag_CPU_arch: v6S-M`, which refers to the ARMv6-M ISA.
 
 [ARM_ATTRIBUTE]: https://github.com/ARM-software/abi-aa/blob/main/addenda32/addenda32.rst#3352the-target-related-attributes
 [v6-M vs v6S-M]: https://support.arm.com/documentation/dui0471/m/key-features-of-arm-architecture-versions/arm-architecture-v6-m
@@ -248,7 +248,7 @@ There are many sections, but most of them just store metadata or debug informati
 
 The important one is the `.text` section, which store the actual machine code of the program. I also passed `-s` to `readelf` to list the symbols, and we can see that `_start` is address `000200e5`, which is located inside the `.text` section (which start at address `000200e4`[^address]). The `.ARM.exidx` section contains unwind information, used for unwind stack frames during the execution of a `panic!`, for example. Rust doesn't support unwind on this target by default, so we will not use these section.
 
-[^address]: `_start` and `.text` addresses are off by one, but that is only because the address to a ARM instructions have the last bit set to 1 to indicate they are a Thumb instruction (16-bit) instead of a normal one (32-bit). (TODO: "normal one" is the proper term)?
+[^address]: The addresses of `_start` and `.text` differ by one because the least significant bit of a function pointer is set to `1` to indicate they should be executed in Thumb state, as opposed to ARM state.
 
 There are also other important sections, like `.rodata` for read-only data, `.bss`  for zero-initialized read-write memory, and `.data` for initialized read-write memory. But our program is so minimal it does not have any of that.
 
@@ -256,7 +256,7 @@ Note the that those sections are being just mapped to addresses around `0x000100
 
 If we open the [datasheet for PIC32CM6408PL10048][datasheet] at section *4.3 Product Mapping* we can see that there is 64KiB of Flash starting at 0x0C000000, and 8 KiB of high-speed SRAM at address 0x20000000.
 
-TODO: add global memory space image here
+![Product Map](/assets/embedded-rust-from-scratch/pic32cm6408pl10-product-map.svg)
 
 [datasheet]: https://ww1.microchip.com/downloads/aemDocuments/documents/MCU08/ProductDocuments/DataSheets/PIC32CM6408PL10-028-032-048-064-DataSheet-DS40002667.pdf
 
@@ -389,8 +389,8 @@ First thing we need to know is where the CPU will first start executing code. Fo
 
 For the PIC32CM6408PL10048 in particular, on reset it runs some initialization code from the Boot ROM memory (see section 6.4.1 and 6.5.4.5 of the datasheet), and after that sets VTOR to the start of FLASH. It also reservesa 32 external interrupts.
 
-[program-counter]: TODO
-[stack-pointer]: TODO
+[program-counter]: https://en.wikipedia.org/wiki/Program_counter
+[stack-pointer]: https://en.wikipedia.org/wiki/Stack_register
 [ARMv6-M Architecture Reference Manual]: https://support.arm.com/documentation/ddi0419/c/Application-Level-Architecture/Introduction/About-the-ARM-architecture-profiles/Instruction-Set-Architecture--ISA-
 
 So, our binary need to have a vector table, correctly populated and positioned. We can update our linker script to do that:
@@ -476,7 +476,7 @@ Hex dump of section '.vector_table':
 
 We can see that `.vector_table` is positioned at 0x0c000000 and its hexdump contains 0x20000200 and 0x0c000085 (the bytes are inverted due to [little-endianness]), which is the end of SRAM and the value of `_start` symbol, respectively.
 
-[little-endianess]: TODO
+[little-endianess]: https://en.wikipedia.org/wiki/Endianness
 
 Last thing we need to do is do some runtime initialization. High-level languages, like C and Rust, requires a minimal runtime for they code to work. For us, just initializing the RAM as sections `.bss` and `.data` describes is enough. Because any Rust code already assumes that its runtime is initialized, we cannot use it to initialize the Runtime. Or any high-level language for that matter, we need to instead use assembly code.
 
@@ -546,10 +546,9 @@ extern "C" fn main() {}
 
 [asm-directives]: https://sourceware.org/binutils/docs/as/Pseudo-Ops.html
 
-In the above code we use inline assembly to define the `_start` routine, which zeroes the `.bss` section, copy the `.data` from FLASH to SRAM, and finally calls `fn main`. We need to add the `#[unsafe(no_mange)]` so this function generates a symbol named exactly `main`, and `extern "C"` to specify its [calling convention]. The calling convention define that machine code needs to do to call the function. By default, Rust functions use a unstable calling convention, so we instead specify it to use the well know [C calling convention], so we can know the assembly required to call it. In this  case that is just running the branch-and-link (`bl`) instruction.
+In the above code we use inline assembly to define the `_start` routine, which zeroes the `.bss` section, copy the `.data` from FLASH to SRAM, and finally calls `fn main`. We need to add the `#[unsafe(no_mange)]` so this function generates a symbol named exactly `main`, and `extern "C"` to specify its [calling convention]. The calling convention defines what machine code needs to do to call the function. By default, Rust functions use a unstable calling convention, so we instead specify it to use the *C calling convention*, which is stable per target, so we can know the assembly required to call it. In this simple case, just running the branch-and-link (`bl`) instruction is enough.
 
-[calling convention]: TODO
-[C calling convention]: TODO
+[calling convention]: https://en.wikipedia.org/wiki/Calling_convention
 
 Ok, now we can finally write a application code inside `main`!
 
@@ -693,7 +692,7 @@ And we can see that the LED turn ons and off every second!
 
 As I mentioned earlier, we are using `unsafe` code to access the registers of the PORT peripheral. In Rust, a operator is considered `unsafe` if it have any preconditions that, when invalidate, make it invalidate memory safety, or in general causes any form of *[undefined behavior][ub]*. For example, dereferencing a raw pointer has the precondition that the [pointer is valid].
 
-[ub]: TODO
+[ub]: https://en.wikipedia.org/wiki/Undefined_behavior
 [pointer is valid]: https://doc.rust-lang.org/std/ptr/index.html#safety
 
 To make things more safe we can wrap the unsafe operations in a function. The function may then internally ensure that the preconditions of the unsafe operations are upheld, and be considered safe. But if the function don't ensure all preconditions, the function is considered unsafe, and should be marked as such, hopefully accompanied with documentation.
@@ -741,7 +740,7 @@ extern "C" fn main() {
 
 Notice that this function is not safe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (due to a interrupt, more on that later), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
 
-[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific for our microcontroller, and there the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per see (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, which in case the race would be considered unsound. (TODO: double check here)
+[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific for our microcontroller, and there the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per see (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the race would be considered unsound.
 
 [Data Races and Race Conditions]: https://doc.rust-lang.org/nomicon/races.html
 
@@ -1120,7 +1119,7 @@ core::arch::global_asm! {
 /* Declare `_start` label as a externally visible symbol */
 .global _start
 
-/* specifies that the symbol `_start` points to a thumb instruction */
+/* specifies that the function `_start` use thumb instruction */
 .thumb_func
 
 /* our _start routine */
@@ -1499,7 +1498,9 @@ SECTIONS {
 }
 ```
 
-We use the `KEEP` statement because by default the linker drops a section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside a `extern` block, but not actually implemented it. That is so we can implement the interrupt handler from application. Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work. (TODO: check how HardFaultException work, and mention it here).
+We use the `KEEP` statement because by default the linker drops a section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside a `extern` block, but not actually implemented it. That is so we can implement the interrupt handler from application. Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work.[^exception-abi]
+
+[^exception-abi]: Some ARM exception handlers pass some extra info in registers or stack, so it still requires some assembly to access them.
 
 The way it is currently the application code would need to implement all interrupt handlers, otherwise a "undefined symbol" error would happen on linking. To avoid that we can adjust our linker to provide a fallback implementation. First define that default handler in our HAL crate:
 
@@ -1685,7 +1686,7 @@ We could have a higher-level pin configuration abstraction to avoid requiring ou
 
 If test our applicaation now, we can see the led blinking fast when we press the button!
 
-<IMAGE HERE>
+<TODO: IMAGE HERE>
 
 But notice one problem, we only read the button input before toggling the led, so if we press the button right after the leds toggle we need to wait at most 1 second for the application to detect the press. To avoid this, we need to configure pin interrupts.
 
@@ -2164,7 +2165,7 @@ extern "C" fn main() {
 
 Now the LED start blinking fast exactly when the button is pressed!
 
-<IMG_HERE>
+<TODO: IMG_HERE>
 
 # Critical Sections
 
