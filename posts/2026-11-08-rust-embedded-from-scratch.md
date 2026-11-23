@@ -9,17 +9,12 @@ date:   2026-11-08 14:00:00 -0300
 > - check if I didn't explain that the section addresses are only used by the programing tool.
 > - render footnotes bleow the current paragraph, and add a lot more of them.
 > - add PIC32CM PL10 pinout image somewhere.
-> - mention somewhere that there are easier ways to do what we are doing from scratch.
 > - add photos and GIF's of the device working.
-> - mention we can use core after disabling `no_std`.
-> - mention that the OS, libc or standard library do runtime initialization
-> - mention the The Embedonomicon
 > - replace _start by Reset? Be more precise when building the vector table.
-> - Check the usage of inline code blocks when referencing to peripherals like PORT.
 > - be more precise about unsafe vs unsound.
 > - fix cargo clippy warnings
 > - fix PORT::steal comment.
-> - LED turns on on GND
+> - LED turns on GND (fix code)
 > - The PIC32CM6408PL10 actually reserves all 32 interrupt handlers, not only 16. fix it.
 > - Change code to use `read/write_volatile` method instead of function.
 > - Use the text "execution context" when talking about concurrent variable accesses.
@@ -72,9 +67,9 @@ fn _start() {
 }
 ```
 
-By default Rust programs include the standard library, which include abstraction for File IO, querying time, spawning processes, etc. The target we are using does not support any of that by itself, so the standard library is not available there, so we need to disable it with `#![no_std]` at the top of `main.rs`. The `main` function also depends on the standard library, so we also need to disable it with `#![no_main]`.
+By default Rust programs include the Rust standard library (`std`), which include abstraction for doing File IO, querying time, spawning processes, etc. The target we are using does not support any of that by itself, so the standard library is not available there, so we need to disable it with `#![no_std]` at the top of `main.rs`. But we can still use the `core` library. The `main` function also depends on the standard library, so we also need to disable it with `#![no_main]`.
 
-Instead of `main` a declare a function name `_start` with the unsafe attribute `no_mangle`, to make the generated binary have a `_start` symbol which the linker will use as the entry point of our program.
+Instead of `main` a declare a function name `_start` with the unsafe attribute `no_mangle`, to make the generated binary have a `_start` symbol which the linker by default uses as the entry point of our program.
 
 Rust also needs a [`panic_handler`], which is called when [`panic!`] runs (Rust equivalent of a runtime exception).
 
@@ -477,9 +472,11 @@ We can see that `.vector_table` is positioned at 0x0c000000 and its hexdump cont
 
 [little-endianess]: https://en.wikipedia.org/wiki/Endianness
 
-Last thing we need to do is do some runtime initialization. High-level languages, like C and Rust, requires a minimal runtime for they code to work. For us, just initializing the RAM as sections `.bss` and `.data` describes is enough. Because any Rust code already assumes that its runtime is initialized, we cannot use it to initialize the Runtime. Or any high-level language for that matter, we need to instead use assembly code.
+Last thing we need to do is do some runtime initialization. High-level languages, like C and Rust, requires a minimal runtime for they code to work, which is provided by the operating system, system libraries, the standard library, etc. We don't have any of that here so we need to do it ourselves. Fortunatelly, just initializing the RAM as sections `.bss` and `.data` describes is enough for what we are doing.
 
-Thankfully we can write assembly inside a Rust file itself! We will replace the current `fn _start()` function with to following `global_asm!` call:
+Because any Rust code already assumes that its runtime is initialized, we cannot use it to initialize the Runtime. Or any high-level language for that matter, we need to use assembly code instead. Thankfully we can write assembly inside Rust itself by using `core::arch::asm!` and `core::arch::global_asm!`!
+
+We will replace the current `fn _start()` function with to following `global_asm!` call:
 
 ```rust
 core::arch::global_asm! {
@@ -487,7 +484,10 @@ core::arch::global_asm! {
 /* Declare `_start` label as a externally visible symbol */
 .global _start
 
-/* our _start function */
+/* specifies that the function `_start` use thumb instruction */
+.thumb_func
+
+/* our _start routine */
 _start:
 
 /* zero .bss section */
@@ -835,7 +835,7 @@ Our application only need to use `unsafe` once to get a reference to `PORT` then
 
 ## Full(ier) PORT abstraction
 
-Of course the previous code is very contrived, you would never expose a safe abstraction for a single pin. The natural path is to make a abstraction that models the entire `PORT` peripheral.
+Of course the previous code is very contrived, you would never expose a safe abstraction for a single pin. The natural path is to make a abstraction that models the entire PORT peripheral.
 
 First we can declare some struct to represent the register block:
 
@@ -1566,7 +1566,7 @@ board have a button named SW0 connected to pin PB03. When the button is open
 to GND with 1kΩ series resistor. To make it not float when open we need to
 enable the microcontroller pin's pull-up resistor.
 
-Lets start by just reading the button using the `PORT` peripheral, then we explore interrupts. To read a pin we need to not only configure `DIR` as input, but enable the input buffer in `PINCFG`, and then read the value from `IN`. We also need to enable the pull-up in `PINCFG`. For that we need some extra methods in our `PORT` type:
+Lets start by just reading the button using the PORT peripheral, then we explore interrupts. To read a pin we need to not only configure `DIR` as input, but enable the input buffer in `PINCFG`, and then read the value from `IN`. We also need to enable the pull-up in `PINCFG`. For that we need some extra methods in our `PORT` type:
 
 ```rust
 // pic32cm6408l10-hal/src/port.rs
@@ -2172,7 +2172,7 @@ One problem thought, we needed access to a `&mut EIC` from the interrupt handler
 
 To fix that, we could either make the methods in `EIC` guarantee internal synchronization, so we can freely share it and even make multiple instances of it, or we can externally guarantee exclusive access to `EIC` when accessing it. We will do the second one, as it more easily translate to any other type we may need to share with a interrupt handler, and may be internally require for internal synchronization anyway.
 
-To guarantee exclusive access on our microcontroller, we can simply disable all interrupts. That way we can be sure that no interrupt will happen while accessing the `EIC`. After we finish accessing the type, we can enable the interrupts back. This section of code that guarantee exclusive access to a type is called a *critical section*.
+To guarantee exclusive access on our microcontroller, we can simply disable all interrupts. That way we can be sure that no interrupt will happen while accessing `EIC`. After we finish accessing the type, we can enable the interrupts back. This section of code that guarantee exclusive access to a type is called a *critical section*.
 
 One good think to know about arm processors, is that interrupt or exception may have a different priority level. So even in the interrupt handler another interrupt of greater priority. For a ARMv6-M architecture, the priority levels go from -2 (highest) to 4 (lowest). The NMI and HardFault exceptions are level -2 and -1, and the rest is either 0 or configurable from 0 to 4. When a exception/interrupt handler executes, the execution priority level increases to the handler priority.
 
