@@ -5,10 +5,8 @@ date:   2026-11-08 14:00:00 -0300
 ---
 
 > [!TODO]
-> - make clear we are only targetting `lld`, things are linker specific.
 > - read ld documentation.
-> - check if I didn't sply that the section addresses are only used by the programmin tool.
-> - confirm what info the programming tool will read from the ELF file.
+> - check if I didn't explain that the section addresses are only used by the programmin tool.
 > - remove the bss_start, etc. symbols from the first linkerscript
 > - render footnotes bleow the current paragraph, and add a lot more of them.
 > - add PIC32CM PL10 pinout image somewhere.
@@ -168,7 +166,7 @@ We can see our function have ARM thumb instructions, which most are 16-bit. The 
 
 [bug]: https://github.com/rust-lang/rust/issues/157163
 
-Okay, we build a ELF file with some code. But that is not enough for flashing it in our microcontroller, much less running it. To make it flashable we need to specify where exactly the binary data and runtime data will be mapped on memory, so after linking any jump, load and any other instructions point to the correct memory addresses, and to indicate to the programming tool where things should be write in the microcontroller flash.
+Okay, we build a ELF file with some code. But that is not enough for flashing it in our microcontroller, much less running it. To make it flashable we need to specify where exactly the binary data and runtime data will be mapped on memory, so after linking any jumps, loads and similar instructions point to the correct memory addresses, and to indicate to the programming tool where things should be write in the microcontroller flash.
 
 # Configuring the Linker
 
@@ -187,12 +185,12 @@ Now, to tell the linker[^linker] where the code, static data and runtime data sh
 
 [`lld`]: https://lld.llvm.org/
 
-The object files and final executable file have multiple sections, each with a virtual memory address (VMA) and load memory address (LMA), and attributes like "read-only" or "executable". Later the programming tool will parse those sections to figure out where it should write them.
+The object files and final executable file have multiple sections, that then mapped to loadable segments, each with a virtual memory address (VMA) and load memory address (LMA). Later the programming tool will parse those sections to figure out where in flash it should write them.
 
-We can use `readelf -Ss` to see how the linker have currently lay out the sections:
+We can use `readelf -Ssl` (`S` to show section, `l` for program headers/segments and `s` for symbols) to see how the linker have currently lay out the sections:
 
 ```shell
-$ readelf -Ss target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
+$ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 There are 15 section headers, starting at offset 0xda4:
 
 Section Headers:
@@ -204,9 +202,9 @@ Section Headers:
   [ 4] .debug_info       PROGBITS        00000000 00020c 000476 00      0   0  1
   [ 5] .debug_aranges    PROGBITS        00000000 000682 000028 00      0   0  1
   [ 6] .debug_ranges     PROGBITS        00000000 0006aa 000018 00      0   0  1
-  [ 7] .debug_str        PROGBITS        00000000 0006c2 000478 01  MS  0   0  1
-  [ 8] .comment          PROGBITS        00000000 000b3a 00008b 01  MS  0   0  1
-  [ 9] .ARM.attributes   ARM_ATTRIBUTES  00000000 000bc5 000034 00      0   0  1
+  [ 7] .debug_str        PROGBITS        00000000 0006c2 000479 01  MS  0   0  1
+  [ 8] .comment          PROGBITS        00000000 000b3b 00008c 01  MS  0   0  1
+  [ 9] .ARM.attributes   ARM_ATTRIBUTES  00000000 000bc7 000034 00      0   0  1
   [10] .debug_frame      PROGBITS        00000000 000bfc 00004c 00      0   0  4
   [11] .debug_line       PROGBITS        00000000 000c48 000051 00      0   0  1
   [12] .symtab           SYMTAB          00000000 000c9c 000040 10     14   3  4
@@ -218,30 +216,51 @@ Key to Flags:
   C (compressed), x (unknown), o (OS specific), E (exclude),
   D (mbind), y (purecode), p (processor specific)
 
+Elf file type is EXEC (Executable file)
+Entry point 0x200e5
+There are 5 program headers, starting at offset 52
+
+Program Headers:
+  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
+  PHDR           0x000034 0x00010034 0x00010034 0x000a0 0x000a0 R   0x4
+  LOAD           0x000000 0x00010000 0x00010000 0x000e4 0x000e4 R   0x10000
+  LOAD           0x0000e4 0x000200e4 0x000200e4 0x00008 0x00008 R E 0x10000
+  GNU_STACK      0x000000 0x00000000 0x00000000 0x00000 0x00000 RW  0
+  ARM_EXIDX      0x0000d4 0x000100d4 0x000100d4 0x00010 0x00010 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00
+   01     .ARM.exidx
+   02     .text
+   03
+   04     .ARM.exidx
+
 Symbol table '.symtab' contains 4 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
      0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
-     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS c5eqynnl0etwyj3s[...]
+     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS d5qcrjykt479b5r4[...]
      2: 000200e4     0 NOTYPE  LOCAL  DEFAULT    2 $t
      3: 000200e5     8 FUNC    GLOBAL DEFAULT    2 _start
-
 ```
 
-There are many sections, but most of them just store metadata or debug information ( which are parsed by debugging tools). There are only two sections that are actually loaded in memory, marked with the `A (alloc)` flag. The important one is the `.text` section, which store the actual machine code of the program. I also passed `-s` to `readelf` to list the symbols, and we can see that `_start` is address `000200e5`, which is located inside the `.text` section (which start at address `000200e4`[^address]). The `.ARM.exidx` section contains unwind information, used for unwind stack frames during the execution of a `panic!`, for example.
+There are many sections, but most of them just store metadata or debug information. There are only two sections that are actually loaded in memory, mapped to segments of `LOAD` type, `.text` and `.ARM.exidx`.
+
+The important one is the `.text` section, which store the actual machine code of the program. I also passed `-s` to `readelf` to list the symbols, and we can see that `_start` is address `000200e5`, which is located inside the `.text` section (which start at address `000200e4`[^address]). The `.ARM.exidx` section contains unwind information, used for unwind stack frames during the execution of a `panic!`, for example. Rust doesn't support unwind on this target by default, so we will not use these section.
+
 [^address]: `_start` and `.text` addresses are off by one, but that is only because the address to a ARM instructions have the last bit set to 1 to indicate they are a Thumb instruction (16-bit) instead of a normal one (32-bit). (TODO: "normal one" is the proper term)?
 
 There are also other important sections, like `.rodata` for read-only data, `.bss`  for zero-initialized read-write memory, and `.data` for initialized read-write memory. But our program is so minimal it does not have any of that.
 
-
-Note the that those sections are being just mapped to addresses `00010000` and `00020000`, by default. We need to make they point to the actual memory map of our microcontroller.
+Note the that those sections are being just mapped to addresses around `0x00010000` and `0x00020000`, by default. We need to make they point to the actual memory map of our microcontroller.
 
 If we open the [datasheet for PIC32CM6408PL10048][datasheet] at section *4.3 Product Mapping* we can see that there is 64KiB of Flash starting at 0x0C000000, and 8 KiB of high-speed SRAM at address 0x20000000.
 
-TODO: add global memory space
+TODO: add global memory space image here
 
 [datasheet]: https://ww1.microchip.com/downloads/aemDocuments/documents/MCU08/ProductDocuments/DataSheets/PIC32CM6408PL10-028-032-048-064-DataSheet-DS40002667.pdf
 
-To pass that info we need to pass the following linker script to `ld`:
+To pass that info to lld (and any other GNU ld compatible linker) we need to pass the following linker script:
 
 ```linkerscript
 // linker.ld
@@ -301,7 +320,7 @@ Running `cargo clean && cargo build`[^cargo-clean] and then inspecting the gener
 [^cargo-clean]: `cargo` does not detect changes to the linker script itself, so run `cargo clean` to make sure.
 
 ```
-$ readelf -Ss target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
+$ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 There are 17 section headers, starting at offset 0x10d60:
 
 Section Headers:
@@ -315,9 +334,9 @@ Section Headers:
   [ 6] .debug_info       PROGBITS        00000000 010138 000476 00      0   0  1
   [ 7] .debug_aranges    PROGBITS        00000000 0105ae 000028 00      0   0  1
   [ 8] .debug_ranges     PROGBITS        00000000 0105d6 000018 00      0   0  1
-  [ 9] .debug_str        PROGBITS        00000000 0105ee 000478 01  MS  0   0  1
-  [10] .comment          PROGBITS        00000000 010a66 00008b 01  MS  0   0  1
-  [11] .ARM.attributes   ARM_ATTRIBUTES  00000000 010af1 000034 00      0   0  1
+  [ 9] .debug_str        PROGBITS        00000000 0105ee 000479 01  MS  0   0  1
+  [10] .comment          PROGBITS        00000000 010a67 00008c 01  MS  0   0  1
+  [11] .ARM.attributes   ARM_ATTRIBUTES  00000000 010af3 000034 00      0   0  1
   [12] .debug_frame      PROGBITS        00000000 010b28 00004c 00      0   0  4
   [13] .debug_line       PROGBITS        00000000 010b74 000051 00      0   0  1
   [14] .symtab           SYMTAB          00000000 010bc8 000090 10     16   3  4
@@ -329,10 +348,28 @@ Key to Flags:
   C (compressed), x (unknown), o (OS specific), E (exclude),
   D (mbind), y (purecode), p (processor specific)
 
+Elf file type is EXEC (Executable file)
+Entry point 0xc000001
+There are 4 program headers, starting at offset 52
+
+Program Headers:
+  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
+  LOAD           0x010000 0x0c000000 0x0c000000 0x00008 0x00008 R E 0x10000
+  LOAD           0x010008 0x0c000008 0x0c000008 0x00010 0x00010 R   0x10000
+  GNU_STACK      0x000000 0x00000000 0x00000000 0x00000 0x00000 RW  0
+  ARM_EXIDX      0x010008 0x0c000008 0x0c000008 0x00010 0x00010 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     .text
+   01     .ARM.exidx
+   02
+   03     .ARM.exidx
+
 Symbol table '.symtab' contains 9 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
      0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
-     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS c5eqynnl0etwyj3s[...]
+     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS d5qcrjykt479b5r4[...]
      2: 0c000000     0 NOTYPE  LOCAL  DEFAULT    1 $t
      3: 0c000001     8 FUNC    GLOBAL DEFAULT    1 _start
      4: 20000000     0 NOTYPE  GLOBAL DEFAULT    3 bss_start
@@ -350,7 +387,7 @@ Now everything is positioned in the correct place and can be flashed to the micr
 
 First thing we need to know is where the CPU will first start executing code. For ARM based microcontrollers, the initial [Stack Pointer (SP)][stack-pointer] and initial [Program Counter (PC)][program-counter] are read from the **vector table**, which is read relative to `VTOR` (vector table offset register) (see section B1.5.5 of the [ARMv6-M Architecture Reference Manual]). The vector table also contains the function pointer for each exception handler the microcontroller supports, like `Reset` (which is also the initial PC), `HardFault`, etc., and for each external interrupt (see B1.5.3 of the manual).
 
-For the PIC32CM6408PL10048 in particular, on reset it runs some initialization code from the Boot ROM memory (see section 6.4.1 and 6.5.4.5 of the datasheet), and after that sets VTOR to the start of FLASH. It also supports 16 external interrupts.
+For the PIC32CM6408PL10048 in particular, on reset it runs some initialization code from the Boot ROM memory (see section 6.4.1 and 6.5.4.5 of the datasheet), and after that sets VTOR to the start of FLASH. It also reservesa 32 external interrupts.
 
 [program-counter]: TODO
 [stack-pointer]: TODO
@@ -371,9 +408,9 @@ SECTIONS {
          * Points to the `_start` function */
         LONG(_start)
         /* Fill the rest of Vector Table with 0s for now. This microcontroller
-         * supports 16 external interrupts on top of the 16 default exception */
+         * reserves 32 external interrupts on top of the 15 default exception */
         FILL(0x00)
-        . += 4 * (16 - 1 + 16);
+        . += 4 * (15 - 1 + 32);
     }
     
     /* ... */
@@ -514,7 +551,7 @@ In the above code we use inline assembly to define the `_start` routine, which z
 [calling convention]: TODO
 [C calling convention]: TODO
 
-Ok, now we can finally write our application code inside `main`!
+Ok, now we can finally write a application code inside `main`!
 
 ```rust
 #[unsafe(no_mangle)]
@@ -528,7 +565,7 @@ extern "C" fn main() {
 }
 ```
 
-...But, unless you are satisfies in thinking the CPU is doing something, flashing this kind of code is not that different from doing nothing at all. We need to make the microcontroller actually do something.
+...but, unless you are satisfies with imagining that the CPU is doing something, flashing this kind of code is not that different from doing nothing at all. We need to make the microcontroller actually do something visible.
 
 # Blinking a LED
 
@@ -1392,7 +1429,7 @@ pub union Vector {
 }
 
 #[unsafe(link_section = ".vector_table.handlers")]
-pub static VECTOR_TABLE: [Vector; 48] = [
+pub static VECTOR_TABLE: [Vector; 47] = [
     // See Table B1-3 of "ARMv6-M Architecture Reference Manual"
     Vector { handle: Reset },
     Vector { handle: NMI },
@@ -1425,7 +1462,6 @@ pub static VECTOR_TABLE: [Vector; 48] = [
     Vector { handle: TCC0 },
     Vector { handle: ADC0 },
     Vector { handle: AC },
-    Vector { reserved: 0 },
     Vector { reserved: 0 },
     Vector { reserved: 0 },
     Vector { reserved: 0 },
@@ -2283,11 +2319,11 @@ extern "C" fn main() {
 
 # Conclusion
 
-We could explore much more features of embedded development in Rust, like Direct Memory Access (DMA), multiple interrupt priority levels, using procedural macros for safer abstraction, async Rust, etc. But this post is already pretty big, and I think we already explore the main things.
+We could explore much more features of embedded development in Rust, like serial communication, Direct Memory Access (DMA), using procedural macros for safer abstraction, async Rust, etc. But this post is already pretty big, and I think we already explore the fundamental basics.
 
-One thing that I should make clear is that you of course don't need to write everything from scratch as show above. For start you can use the crate [cortex-m-rt] for initializing any Cortex M microcontroller, and similiar crates to get safe wrappers for the core peripherals. It also provide procedural macros that provides much safer abstraction for main and interrut handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
+One thing that I should make clear is that, when working doing embedded development with Rust, you of course don't need to write everything from scratch as show above. For start you can use the crate [cortex-m-rt] for initializing any Cortex M microcontroller, and similiar crates to get safe wrappers for the core peripherals. It also provide procedural macros that provides much safer abstraction for main and interrut handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
 
-Even if no HAL crate is available, like was the case for my PIC32CM6408PL10064, you can at lest automatically generate a peripheral access crate (PAC) using [svd2rust], which generate code to access all peripheral registers, instead of mannually copying them from the datasheet, as long as the vendor provide a CMSIS-pack for the microcontroller.
+Even if no HAL crate is available, like was the case for my PIC32CM6408PL10064, you can at lest automatically generate a peripheral access crate (PAC) using [svd2rust], which generate code to access all peripheral registers, instead of mannually copying them from the datasheet, as long as the vendor provide a CMSIS-pack for the microcontroller. It is not same was a proper HAL, but already gives a good head start.
 
 If you want to know more about writing Rust for microcontrollers, I highly recommend the [The embedded Rust book][embeded-book], and also the [Embedonomicon] if want to know at the same level of detail that I cover above.
 
