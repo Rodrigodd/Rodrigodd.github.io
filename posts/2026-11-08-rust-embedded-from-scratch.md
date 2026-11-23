@@ -7,10 +7,8 @@ date:   2026-11-08 14:00:00 -0300
 > [!TODO]
 > - read ld documentation.
 > - check if I didn't explain that the section addresses are only used by the programing tool.
-> - remove the bss_start, etc. symbols from the first linkerscript
 > - render footnotes bleow the current paragraph, and add a lot more of them.
 > - add PIC32CM PL10 pinout image somewhere.
-> - Use singular and plural forms of the first person more consistently.
 > - mention somewhere that there are easier ways to do what we are doing from scratch.
 > - add photos and GIF's of the device working.
 > - mention we can use core after disabling `no_std`.
@@ -25,6 +23,7 @@ date:   2026-11-08 14:00:00 -0300
 > - The PIC32CM6408PL10 actually reserves all 32 interrupt handlers, not only 16. fix it.
 > - Change code to use `read/write_volatile` method instead of function.
 > - Use the text "execution context" when talking about concurrent variable accesses.
+> - "Being a standard CMIS-DAP interface means that we can use any tool to flash our device": haha, no. Microcontrollers are very diverse and need specific implementations.
 
 I recently got a small arm based microcontroller from microchip, and I though that would be a good opportunity to learn the fundamentals, at a deeper level, of ARM based microcontrollers, and how to write Rust code (or any code even) for them.
 
@@ -555,7 +554,7 @@ Ok, now we can finally write a application code inside `main`!
 ```rust
 #[unsafe(no_mangle)]
 extern "C" fn main() {
-    // compute, I don't know, the Fibonacci sequence!
+    // let's, uh, compute the Fibonacci sequence!
     let mut a = 1;
     let mut b = 1;
     for _ in 0..10 {
@@ -570,7 +569,7 @@ extern "C" fn main() {
 
 In the world of embedded software development, the equivalent of a Hello World program is a program that blinks a LED. You could also print a `Hello World` but you would to have at least a serial interface working before that, blinking a led require much less.
 
-My board, includes a LED, named LED0, connected between pin PB02 of the microcontroller, and GND, with a 1k resistor in series. So if my code configure that pin to a high voltage level, the LED should conduct current and bright up, and turn off on low voltage level. 
+My board, includes a LED, named LED0, connected between pin PB02 of the microcontroller, and the MCU voltage source, with a 1k resistor in series. So if we configure that pin to a low voltage level, the LED should conduct current and bright up, and turn off on high level.
 
 To control the pin voltage level this microcontroller have the PORT peripheral (see section 27 of the datasheet). It allows configuring how each pin of the microcontroller behaves.
 
@@ -638,9 +637,9 @@ pub fn delay_1s() {
 }
 ```
 
-It sets pin 2 direction as output, then toggle the output level between 0 and 1 every second. I used some assembly to decrement a counter 1.3 million times, which should be very close (within the clock precision) to 1 second of delay at main clock frequency of 4MHz[^freq].
+It sets pin 2 direction as output, then toggle the output level between 0 and 1 every second. I used some assembly to decrement a counter 1.33 million times, which should be 1 second of delay at the CPU clock frequency of 4MHz[^freq].
 
-[^freq]: the default clock frequency when exiting boot, but is also possible to configure it up to 24MHz.
+[^freq]: the default clock frequency when exiting boot, but is also possible to configure it up to 24MHz, which impacts this delay code.
 
 Now we finally have a program worth to be flash onto our device!
 
@@ -650,7 +649,7 @@ Some microcontroller flash varies between devices. The microcontroller could hav
 
 ARM based microcontrollers, like our PIC32CM, normally have dedicated pins that give access to its On-Chip Debugger (OCD), that allows to debug and flash the device. Our microcontroller use the Single Wire Debug (SWD) interface (a standard interface defined by ARM) that consists of two wires, SWD (data) and SWCLK (clock). To make use of it, it is require to connect those signals (plus GND, VCC and RESET) to a debugging probe device, that most of the time have a USB interface that can be connected to a PC.
 
-But fortunately most development kits, including mine, have a builtin debugging interface called "Nano Debugger" that provides USB access to my device. This debugging interface in question provides a CMSIS-DAP interface, which is a protocol standardized by ARM for communicating with the debug probe.
+But fortunately many development kits, including mine, have a builtin debugging device that provides a USB interface to the microcontroller's debug interface. This debugging interface in question provides a CMSIS-DAP interface, which is a protocol standardized by ARM for communicating with the debug probe.
 
 Being a standard CMIS-DAP interface means that we can use any tool to flash our device, like the ones provided by Microchip itself, or open source tools like [OpenOCD] and [pyOCD]. Here we will use [probe-rs], which is a debugging toolkit develop by the embedded Rust community, which is more integrated with Rust (although it can also be used for C or any other language).
 
@@ -1555,9 +1554,9 @@ fn wait_for_interrupt() {
 }
 ```
 
-If I had a precise enough ammeter I could check that our microcontrollers is now drawing less power[^power]!
+If I had a precise enough ammeter I could check that the microcontrollers is now drawing less power[^power]!
 
-[^power]: by the datasheet, it should go from ~5mA of current to to ~1mA, considering I am using the internal clock source. But the datasheet only provides values for 24MHz, and we are running in the default of 4MHz.
+[^power]: by the datasheet, it should go from ~5mA of current to to ~1mA, considering that I am using the internal clock source. But the datasheet only provides values for 24MHz, and we are running in the default of 4MHz, so it is probabily quite less than that.
 
 # Reading buttons
 
@@ -2169,7 +2168,7 @@ Now the LED start blinking fast exactly when the button is pressed!
 
 # Critical Sections
 
-One problem thought, we need access to a `&mut EIC` from the interrupt handler, but it is only available in `main`. Here I just hackly call `EIC::steal()` again in the interrupt handler, but we should not do this, it violates the safety invariant that the type provides. Doing that undermines the safety guarantees provided by the HAL crate and the Rust language.
+One problem thought, we needed access to a `&mut EIC` from the interrupt handler, but it is only available in `main`. I just hackly call `EIC::steal()` again in the interrupt handler, but we should not do this, as it violates the safety invariant that the type provides. Doing that undermines the safety guarantees provided by the HAL crate and the Rust language.
 
 To fix that, we could either make the methods in `EIC` guarantee internal synchronization, so we can freely share it and even make multiple instances of it, or we can externally guarantee exclusive access to `EIC` when accessing it. We will do the second one, as it more easily translate to any other type we may need to share with a interrupt handler, and may be internally require for internal synchronization anyway.
 
@@ -2322,9 +2321,9 @@ extern "C" fn main() {
 
 We could explore much more features of embedded development in Rust, like serial communication, Direct Memory Access (DMA), using procedural macros for safer abstraction, async Rust, etc. But this post is already pretty big, and I think we already explore the fundamental basics.
 
-One thing that I should make clear is that, when working doing embedded development with Rust, you of course don't need to write everything from scratch as show above. For start you can use the crate [cortex-m-rt] for initializing any Cortex M microcontroller, and similiar crates to get safe wrappers for the core peripherals. It also provide procedural macros that provides much safer abstraction for main and interrut handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
+One thing that I should make clear is that you of course don't need to write everything from scratch as show above, when doing embedded development with Rust. For start you can use the crate [cortex-m-rt] for initializing any Cortex M microcontroller, and similiar crates to get safe wrappers for the core peripherals. It also provide procedural macros that provides much safer abstraction for main and interrut handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
 
-Even if no HAL crate is available, like was the case for my PIC32CM6408PL10064, you can at lest automatically generate a peripheral access crate (PAC) using [svd2rust], which generate code to access all peripheral registers, instead of mannually copying them from the datasheet, as long as the vendor provide a CMSIS-pack for the microcontroller. It is not same was a proper HAL, but already gives a good head start.
+Even if no HAL crate is available, like it was the case for my PIC32CM6408PL10064, you can at lest automatically generate a peripheral access crate (PAC) using [svd2rust], which generate code to access all peripheral registers, instead of mannually copying them from the datasheet, as long as the vendor provide a CMSIS-pack for the microcontroller. It is not same was a proper HAL, but already gives a good head start.
 
 If you want to know more about writing Rust for microcontrollers, I highly recommend the [The embedded Rust book][embeded-book], and also the [Embedonomicon] if want to know at the same level of detail that I cover above.
 
@@ -2337,4 +2336,3 @@ My final goal here was to actually make a async executor, like [embassy], to exp
 [cortex-m-rt]: https://github.com/rust-embedded/cortex-m
 [stm32-hal]: https://github.com/David-OConnor/stm32-hal
 [svd2rust]: https://github.com/rust-embedded/svd2rust
-
