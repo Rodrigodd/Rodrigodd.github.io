@@ -1,0 +1,3 @@
+[submodule "code/embedded-rust-from-scratch"]
+	path = code/embedded-rust-from-scratch
+	url = git@github.com:Rodrigodd/embedded-rust-from-scratch.git
