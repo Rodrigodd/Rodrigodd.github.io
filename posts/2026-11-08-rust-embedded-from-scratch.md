@@ -168,7 +168,7 @@ First let's configure our cargo project so it builds to our desired target by de
 
 We add a `.cargo/config.toml` file, specifying the `build.target` option:
 
-```toml source=".cargo/config.toml@0be729f"
+```toml source=".cargo/config.toml@e538537"
 [build]
 target = "thumbv6m-none-eabi"
 ```
@@ -179,84 +179,126 @@ Now, to tell the linker[^linker] where the code, static data and runtime data sh
 
 [`lld`]: https://lld.llvm.org/
 
-The object files and final executable file have multiple sections, that then mapped to loadable segments, each with a virtual memory address (VMA) and load memory address (LMA). Later the programming tool will parse those sections to figure out where in flash it should write them.
+The final executable file (and the intermediate object files) are organized in *sections*, which are mapped to segments. Later the programming tool parse those to figure out where in flash it should write them.
 
-We can use `readelf -Ssl` (`S` to show section, `l` for program headers/segments and `s` for symbols) to see how the linker have currently lay out the sections:
+To explore that, let's first make our Rust program a little more interesting:
+
+```rust source="src/main.rs@6a84654"
+#![no_std]
+#![no_main]
+
+use core::panic::PanicInfo;
+
+#[used]
+#[unsafe(no_mangle)]
+static mut ZEROS: [u8; 256] = [0; 256];
+
+#[used]
+#[unsafe(no_mangle)]
+static mut STRING_PTR: &str = "This is a string";
+
+#[panic_handler]
+fn panic_handler(_: &PanicInfo) -> ! {
+    loop {}
+}
+
+#[unsafe(no_mangle)]
+fn _start() {
+    loop {}
+}
+```
+
+Here I just added a static mutable buffer, made entire of zeros, and a static mutable string reference, which is a pointer to a read-only string. I mark them with `#[used]` so they are not discarted as unused by the compiler and linker.
+
+We can then compile our new executable, and use `readelf -Sll` (`S` to show section, `l` for program headers/segments and `s` for symbols) to see how the linker have currently lay out the sections:
 
 ```shell
 $ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
-There are 15 section headers, starting at offset 0xda4:
+There are 18 section headers, starting at offset 0xe94:
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 0]                   NULL            00000000 000000 000000 00      0   0  0
-  [ 1] .ARM.exidx        ARM_EXIDX       000100d4 0000d4 000010 00  AL  2   0  4
-  [ 2] .text             PROGBITS        000200e4 0000e4 000008 00  AX  0   0  2
-  [ 3] .debug_abbrev     PROGBITS        00000000 0000ec 000120 00      0   0  1
-  [ 4] .debug_info       PROGBITS        00000000 00020c 000476 00      0   0  1
-  [ 5] .debug_aranges    PROGBITS        00000000 000682 000028 00      0   0  1
-  [ 6] .debug_ranges     PROGBITS        00000000 0006aa 000018 00      0   0  1
-  [ 7] .debug_str        PROGBITS        00000000 0006c2 000479 01  MS  0   0  1
-  [ 8] .comment          PROGBITS        00000000 000b3b 00008c 01  MS  0   0  1
-  [ 9] .ARM.attributes   ARM_ATTRIBUTES  00000000 000bc7 000034 00      0   0  1
-  [10] .debug_frame      PROGBITS        00000000 000bfc 00004c 00      0   0  4
-  [11] .debug_line       PROGBITS        00000000 000c48 000051 00      0   0  1
-  [12] .symtab           SYMTAB          00000000 000c9c 000040 10     14   3  4
-  [13] .shstrtab         STRTAB          00000000 000cdc 0000a0 00      0   0  1
-  [14] .strtab           STRTAB          00000000 000d7c 000025 00      0   0  1
+  [ 1] .ARM.exidx        ARM_EXIDX       000100f4 0000f4 000010 00  AL  3   0  4
+  [ 2] .rodata           PROGBITS        00010104 000104 000010 10  AM  0   0  1
+  [ 3] .text             PROGBITS        00020114 000114 000008 00  AX  0   0  2
+  [ 4] .data             PROGBITS        0003011c 00011c 000008 00 WAR  0   0  4
+  [ 5] .bss              NOBITS          00030124 000124 000100 00 WAR  0   0  1
+  [ 6] .debug_abbrev     PROGBITS        00000000 000124 00013f 00      0   0  1
+  [ 7] .debug_info       PROGBITS        00000000 000263 0004a8 00      0   0  1
+  [ 8] .debug_aranges    PROGBITS        00000000 00070b 000038 00      0   0  1
+  [ 9] .debug_ranges     PROGBITS        00000000 000743 000018 00      0   0  1
+  [10] .debug_str        PROGBITS        00000000 00075b 00048a 01  MS  0   0  1
+  [11] .comment          PROGBITS        00000000 000be5 00008c 01  MS  0   0  1
+  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 000c71 000034 00      0   0  1
+  [13] .debug_frame      PROGBITS        00000000 000ca8 00004c 00      0   0  4
+  [14] .debug_line       PROGBITS        00000000 000cf4 000053 00      0   0  1
+  [15] .symtab           SYMTAB          00000000 000d48 000060 10     17   3  4
+  [16] .shstrtab         STRTAB          00000000 000da8 0000b3 00      0   0  1
+  [17] .strtab           STRTAB          00000000 000e5b 000036 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),
   C (compressed), x (unknown), o (OS specific), E (exclude),
-  D (mbind), y (purecode), p (processor specific)
+  R (retain), D (mbind), y (purecode), p (processor specific)
 
 Elf file type is EXEC (Executable file)
-Entry point 0x200e5
-There are 5 program headers, starting at offset 52
+Entry point 0x20115
+There are 6 program headers, starting at offset 52
 
 Program Headers:
   Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
-  PHDR           0x000034 0x00010034 0x00010034 0x000a0 0x000a0 R   0x4
-  LOAD           0x000000 0x00010000 0x00010000 0x000e4 0x000e4 R   0x10000
-  LOAD           0x0000e4 0x000200e4 0x000200e4 0x00008 0x00008 R E 0x10000
+  PHDR           0x000034 0x00010034 0x00010034 0x000c0 0x000c0 R   0x4
+  LOAD           0x000000 0x00010000 0x00010000 0x00114 0x00114 R   0x10000
+  LOAD           0x000114 0x00020114 0x00020114 0x00008 0x00008 R E 0x10000
+  LOAD           0x00011c 0x0003011c 0x0003011c 0x00008 0x00108 RW  0x10000
   GNU_STACK      0x000000 0x00000000 0x00000000 0x00000 0x00000 RW  0
-  ARM_EXIDX      0x0000d4 0x000100d4 0x000100d4 0x00010 0x00010 R   0x4
+  ARM_EXIDX      0x0000f4 0x000100f4 0x000100f4 0x00010 0x00010 R   0x4
 
  Section to Segment mapping:
   Segment Sections...
    00
-   01     .ARM.exidx
+   01     .ARM.exidx .rodata
    02     .text
-   03
-   04     .ARM.exidx
+   03     .data .bss
+   04
+   05     .ARM.exidx
 
-Symbol table '.symtab' contains 4 entries:
+Symbol table '.symtab' contains 6 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
      0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
      1: 00000000     0 FILE    LOCAL  DEFAULT  ABS d5qcrjykt479b5r4[...]
-     2: 000200e4     0 NOTYPE  LOCAL  DEFAULT    2 $t
-     3: 000200e5     8 FUNC    GLOBAL DEFAULT    2 _start
+     2: 00020114     0 NOTYPE  LOCAL  DEFAULT    3 $t
+     3: 0003011c     8 OBJECT  GLOBAL DEFAULT    4 STRING_PTR
+     4: 00030124   256 OBJECT  GLOBAL DEFAULT    5 ZEROS
+     5: 00020115     8 FUNC    GLOBAL DEFAULT    3 _start
 ```
 
-There are many sections, but most of them just store metadata or debug information. There are only two sections that are actually loaded in memory, mapped to segments of `LOAD` type, `.text` and `.ARM.exidx`.
+There are many sections, but most of them just store metadata or debug information. There are 5 sections that are actually loaded in memory, marked with the `A (alloc)` flag, that are mapped to one of the 4 `LOAD` segments in the program headers. 
 
-The important one is the `.text` section, which store the actual machine code of the program. I also passed `-s` to `readelf` to list the symbols, and we can see that `_start` is address `000200e5`, which is located inside the `.text` section (which start at address `000200e4`[^address]). The `.ARM.exidx` section contains unwind information, used for unwind stack frames during the execution of a `panic!`, for example. Rust doesn't support unwind on this target by default, so we will not use these section.
+There is `.text`, which store the actual machine code of the program. From the symbol table we can see that the symbol `_start` is address `0x00020115`, which is located inside the the `.text` section, that starts at address `0x00020114`[^address].
 
-[^address]: The addresses of `_start` and `.text` differ by one because the least significant bit of a function pointer is set to `1` to indicate they should be executed in Thumb state, as opposed to ARM state.
+The `.rodata` section store read-only data. In our case it size `0x10` which exactly correpond to our 16 characters string. The `.data` section store modifiable data, which in our case are the pointer and length of our string. The `.bss` section indicates modifiable data that is zero initalized. This section is not actually store as zeros in the ELF file (indicated by the section type `NOBITS`), it instead indicates to the operating system or the runtime to allocated zeroed memory.
 
-There are also other important sections, like `.rodata` for read-only data, `.bss`  for zero-initialized read-write memory, and `.data` for initialized read-write memory. But our program is so minimal it does not have any of that.
+There is also the `.ARM.exidx`, which stores unwind information, used for unwind stack frames during the execution of a `panic!`, for example. Rust doesn't support unwind on this target by default, so we will not use this section.
 
-Note the that those sections are being just mapped to addresses around `0x00010000` and `0x00020000`, by default. We need to make they point to the actual memory map of our microcontroller.
+[^address]: The addresses of `_start` and `.text` only differ by one because the least significant bit of a function pointer is set to `1` to indicate it is a Thumb state function pointer. ARMv6-M only suppports Thumb, but some ARM architecture support both Thumb state and ARM state instructions.
+
+After the sections there is a list of program headers, which describes how the section should actually be loaded in memory by the operation system, or in the case of embedded, how the programming tool load the sections into flash.
+
+Currently those sections are just being mapped to addresses around 0x00010000, 0x00020000, etc.. We need to make they point to the actual memory map of our microcontroller.
 
 If we open the [datasheet for PIC32CM6408PL10048][datasheet] at section *4.3 Product Mapping* we can see that there is 64KiB of Flash starting at 0x0C000000, and 8 KiB of high-speed SRAM at address 0x20000000.
 
-![Product Map](/assets/embedded-rust-from-scratch/pic32cm6408pl10-product-map.svg)
+<a name="product-map"></a>
+
+![PIC32CM6408PL10048 Product Mapping](/assets/embedded-rust-from-scratch/pic32cm6408pl10-product-map.svg)
 
 [datasheet]: https://ww1.microchip.com/downloads/aemDocuments/documents/MCU08/ProductDocuments/DataSheets/PIC32CM6408PL10-028-032-048-064-DataSheet-DS40002667.pdf
 
 To pass that info to lld (and any other GNU ld compatible linker) we need to pass the following linker script:
 
-```linkerscript source="linker.ld@0be729f"
+```linkerscript source="linker.ld@e538537"
 /* We declare our two memory regions */
 MEMORY {
     /* FLASH is readable and executable */
@@ -269,14 +311,32 @@ MEMORY {
  * and where they should be located in memory. */
 SECTIONS {
     /* map all executable and read-only sections to FLASH */
-    .text : { *(.text) } > FLASH
-    .rodata : { *(.rodata) } > FLASH
+    .text : { 
+        *(.text)
+        *(.text.*)
+    } > FLASH
+
+    .rodata : { 
+        *(.rodata)
+        *(.rodata.*)
+    } > FLASH
+
+    .ARM.exidx : {
+        *(.ARM.exidx)
+    } > FLASH
+
 
     /* map zero-initialized data to SRAM */
-    .bss : { *(.bss) } > SRAM
+    .bss : {
+        *(.bss)
+        *(.bss.*)
+    } > SRAM
     
-    /* map initialized ram data to SRAM, but it will be first stored in FLASH */
-    .data : { *(.data) } > SRAM AT> FLASH
+    /* map initialized ram data to SRAM, but stored in FLASH */
+    .data : {
+        *(.data)
+        *(.data.*)
+    } > SRAM AT> FLASH
 }
 
 
@@ -290,15 +350,15 @@ data_end = data_start + SIZEOF(.data);
 rom_data_start = LOADADDR(.data);
 ``` 
 
-In the script we are declaring our memories, declaring the output sections and where they should be located. We also declare some extra symbols so we can initialize RAM at runtime. For details on how the linker script works, I recommend you to read [this article by mcyoung][linker_script_blog], or [ld][ld_script] and [lld documentation][ld_script].
+In the script we declare our two memories regions, declare the output sections and where they should be located. We also declare some extra symbols so we can initialize RAM at runtime later. To learn more on how linker scripts works, I recommend [this article by mcyoung][linker_script_blog], and check out the [ld documentation][ld_script] for details.
 
 [linker_script_blog]: https://mcyoung.xyz/2021/06/01/linker-script
 [lld_script]: https://sourceware.org/binutils/docs/ld/Scripts.html
 [ld_script]: https://lld.llvm.org/ELF/linker_script.html
 
-Then we configure `cargo` to pass a extra option to `rustc`, which will pass a extra flag to the linker, which will load the linker script:
+Then we configure `cargo` to pass a extra option to `rustc`, which will pass a extra flag to the linker, which tells it to use our the linker script:
 
-```toml source=".cargo/config.toml@0be729f"
+```toml source=".cargo/config.toml@e538537"
 [build]
 target = "thumbv6m-none-eabi"
 
@@ -308,73 +368,82 @@ rustflags = [
 ]
 ```
 
-Running `cargo clean && cargo build`[^cargo-clean] and then inspecting the generated EFL file again:
+Running `cargo clean && cargo build`[^cargo-clean] and then inspecting the generated ELF file again:
 
 [^cargo-clean]: `cargo` does not detect changes to the linker script itself, so run `cargo clean` to make sure.
 
 ```
 $ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
-There are 17 section headers, starting at offset 0x10d60:
+There are 18 section headers, starting at offset 0x20efc:
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 0]                   NULL            00000000 000000 000000 00      0   0  0
   [ 1] .text             PROGBITS        0c000000 010000 000008 00  AX  0   0  2
-  [ 2] .ARM.exidx        ARM_EXIDX       0c000008 010008 000010 00  AL  1   0  4
-  [ 3] .bss              NOBITS          20000000 010018 000000 00  WA  0   0  1
-  [ 4] .data             PROGBITS        20000000 010018 000000 00  WA  0   0  1
-  [ 5] .debug_abbrev     PROGBITS        00000000 010018 000120 00      0   0  1
-  [ 6] .debug_info       PROGBITS        00000000 010138 000476 00      0   0  1
-  [ 7] .debug_aranges    PROGBITS        00000000 0105ae 000028 00      0   0  1
-  [ 8] .debug_ranges     PROGBITS        00000000 0105d6 000018 00      0   0  1
-  [ 9] .debug_str        PROGBITS        00000000 0105ee 000479 01  MS  0   0  1
-  [10] .comment          PROGBITS        00000000 010a67 00008c 01  MS  0   0  1
-  [11] .ARM.attributes   ARM_ATTRIBUTES  00000000 010af3 000034 00      0   0  1
-  [12] .debug_frame      PROGBITS        00000000 010b28 00004c 00      0   0  4
-  [13] .debug_line       PROGBITS        00000000 010b74 000051 00      0   0  1
-  [14] .symtab           SYMTAB          00000000 010bc8 000090 10     16   3  4
-  [15] .shstrtab         STRTAB          00000000 010c58 0000ab 00      0   0  1
-  [16] .strtab           STRTAB          00000000 010d03 00005a 00      0   0  1
+  [ 2] .rodata           PROGBITS        0c000008 010008 000010 10  AM  0   0  1
+  [ 3] .ARM.exidx        ARM_EXIDX       0c000018 010018 000010 00  AL  1   0  4
+  [ 4] .bss              NOBITS          20000000 020000 000100 00 WAR  0   0  1
+  [ 5] .data             PROGBITS        20000100 020100 000008 00 WAR  0   0  4
+  [ 6] .debug_abbrev     PROGBITS        00000000 020108 00013f 00      0   0  1
+  [ 7] .debug_info       PROGBITS        00000000 020247 0004a8 00      0   0  1
+  [ 8] .debug_aranges    PROGBITS        00000000 0206ef 000038 00      0   0  1
+  [ 9] .debug_ranges     PROGBITS        00000000 020727 000018 00      0   0  1
+  [10] .debug_str        PROGBITS        00000000 02073f 00048a 01  MS  0   0  1
+  [11] .comment          PROGBITS        00000000 020bc9 00008c 01  MS  0   0  1
+  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 020c55 000034 00      0   0  1
+  [13] .debug_frame      PROGBITS        00000000 020c8c 00004c 00      0   0  4
+  [14] .debug_line       PROGBITS        00000000 020cd8 000053 00      0   0  1
+  [15] .symtab           SYMTAB          00000000 020d2c 0000b0 10     17   3  4
+  [16] .shstrtab         STRTAB          00000000 020ddc 0000b3 00      0   0  1
+  [17] .strtab           STRTAB          00000000 020e8f 00006b 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),
   C (compressed), x (unknown), o (OS specific), E (exclude),
-  D (mbind), y (purecode), p (processor specific)
+  R (retain), D (mbind), y (purecode), p (processor specific)
 
 Elf file type is EXEC (Executable file)
 Entry point 0xc000001
-There are 4 program headers, starting at offset 52
+There are 6 program headers, starting at offset 52
 
 Program Headers:
   Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
   LOAD           0x010000 0x0c000000 0x0c000000 0x00008 0x00008 R E 0x10000
-  LOAD           0x010008 0x0c000008 0x0c000008 0x00010 0x00010 R   0x10000
+  LOAD           0x010008 0x0c000008 0x0c000008 0x00020 0x00020 R   0x10000
+  LOAD           0x020000 0x20000000 0x20000000 0x00000 0x00100 RW  0x10000
+  LOAD           0x020100 0x20000100 0x0c000028 0x00008 0x00008 RW  0x10000
   GNU_STACK      0x000000 0x00000000 0x00000000 0x00000 0x00000 RW  0
-  ARM_EXIDX      0x010008 0x0c000008 0x0c000008 0x00010 0x00010 R   0x4
+  ARM_EXIDX      0x010018 0x0c000018 0x0c000018 0x00010 0x00010 R   0x4
 
  Section to Segment mapping:
   Segment Sections...
    00     .text
-   01     .ARM.exidx
-   02
-   03     .ARM.exidx
+   01     .rodata .ARM.exidx
+   02     .bss
+   03     .data
+   04
+   05     .ARM.exidx
 
-Symbol table '.symtab' contains 9 entries:
+Symbol table '.symtab' contains 11 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
      0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
      1: 00000000     0 FILE    LOCAL  DEFAULT  ABS d5qcrjykt479b5r4[...]
      2: 0c000000     0 NOTYPE  LOCAL  DEFAULT    1 $t
-     3: 0c000001     8 FUNC    GLOBAL DEFAULT    1 _start
-     4: 20000000     0 NOTYPE  GLOBAL DEFAULT    3 bss_start
-     5: 20000000     0 NOTYPE  GLOBAL DEFAULT    4 data_start
-     6: 20000000     0 NOTYPE  GLOBAL DEFAULT    3 bss_end
-     7: 20000000     0 NOTYPE  GLOBAL DEFAULT    4 data_end
-     8: 0c000018     0 NOTYPE  GLOBAL DEFAULT  ABS rom_data_start
+     3: 20000100     8 OBJECT  GLOBAL DEFAULT    5 STRING_PTR
+     4: 20000000   256 OBJECT  GLOBAL DEFAULT    4 ZEROS
+     5: 0c000001     8 FUNC    GLOBAL DEFAULT    1 _start
+     6: 20000000     0 NOTYPE  GLOBAL DEFAULT    4 bss_start
+     7: 20000100     0 NOTYPE  GLOBAL DEFAULT    5 data_start
+     8: 20000100     0 NOTYPE  GLOBAL DEFAULT    4 bss_end
+     9: 20000108     0 NOTYPE  GLOBAL DEFAULT    5 data_end
+    10: 0c000028     0 NOTYPE  GLOBAL DEFAULT  ABS rom_data_start
 ```
 
-We can know see that `.text` is being mapped to address 0x0C000000 and `.bss` and `.data` to 0x20000000. Notice that `.bss` and `.data` now exists in the output binary, even thought they have zero length. That is just because we had created some symbols in the linker script that refer to them.
+We can now see that `.text` is at address 0x0C000000, `.bss` at 0x20000000, etc., as we expected. One thing that is good to note, is in the `VirtAddr` and `PhysAddr` collumns of the segment 03 (the last `LOAD` segment), where the `.data` section is being mapped. `VirtAddr` stands for virtual memory address, and `PhysAddr` for physical memory address (also called load memory address (LMA) by the linker). They indicate where the section is located at runtime, and where the load from.
 
-Now everything is positioned in the correct place and can be flashed to the microcontroller flash! But we still need to setup somethings to make it properly runnable.
+In the case of `.data` its virtual address is located in RAM, at 0x20000100, but its data is actually stored in FLASH, at 0xC0000028.
+
+Now we have everything correctly positioned, so we can already flash it into our microcontroller! But we still need to setup somethings to make it actually run the in flash.
 
 # Runtime initialization
 
@@ -388,7 +457,7 @@ For the PIC32CM6408PL10048 in particular, on reset it runs some initialization c
 
 So, our binary need to have a vector table, correctly populated and positioned. We can update our linker script to do that:
 
-```linkerscript source="linker.ld@0be729f"
+```linkerscript source="linker.ld@9f76d3d"
 /* then we declare our output sections, what input sections they should contain,
  * and where they should be located in memory. */
 SECTIONS {
@@ -477,13 +546,13 @@ Because any Rust code already assumes that its runtime is initialized, we cannot
 
 We will replace the current `fn _start()` function with to following `global_asm!` call:
 
-```rust source="src/main.rs@567a7ca"
+```rust source="src/main.rs@9f76d3d"
 core::arch::global_asm! {
     r#"
 /* Declare `_start` label as a externally visible symbol */
 .global _start
 
-/* specifies that the function `_start` use thumb instruction */
+/* specifies that the symbol `_start` points to a thumb instruction */
 .thumb_func
 
 /* our _start routine */
@@ -505,7 +574,7 @@ _start:
     str r0, [r1]
     /* increment r1 by 4, then loop */
     adds r1, #4
-    b .Lcopy_data
+    b .Lzero_bss_loop
 
 /* copy .data from load address to RAM */
 .Lcopy_data:
@@ -525,14 +594,14 @@ _start:
     /* increment r0 and r1 by 4, then loop */
     adds r0, #4
     adds r1, #4
-    b .Lcopy_data
+    b .Lcopy_data_loop
 
 /* call the main function. */
 .Lcall_main:
     /* main has no arguments, so no setup required */
     bl main
 
-*/ if main returns, just run a infinite loop */
+/** if main returns, just run a infinite loop */
 .Lhang:
     b .Lhang
     "#
@@ -550,7 +619,7 @@ In the above code we use inline assembly to define the `_start` routine, which z
 
 Ok, now we can finally write a application code inside `main`!
 
-```rust source="src/main.rs@567a7ca"
+```rust title="main.rs"
 #[unsafe(no_mangle)]
 extern "C" fn main() {
     // let's, uh, compute the Fibonacci sequence!
@@ -562,7 +631,7 @@ extern "C" fn main() {
 }
 ```
 
-...but, unless you are satisfies with imagining that the CPU is doing something, flashing this kind of code is not that different from doing nothing at all. We need to make the microcontroller actually do something visible.
+...but, unless you are satisfies with imagining that the CPU is doing something, flashing this kind of code is not that different from doing nothing at all. We need to make the microcontroller do something actually visible.
 
 # Blinking a LED
 
@@ -574,7 +643,7 @@ To control the pin voltage level this microcontroller have the PORT peripheral (
 
 To access this peripheral on this microcontroller (which also applies to most peripheral devices in most microcontroller nowadays) we need to make use of Memory-Mapped Registers, more generally know as Memory Mapped Input/Output (MMIO). In certain specify addresses of the address space we find peripheral registers. We can read or write to those addresses to access them.
 
-If we look again at section **4.3 Product Mapping** we can see that the PORT peripheral is mapped to memory starting at address 0x41000000. From section 27.6 we can see the offset of each register of PORT. The PORT have two group of registers called A and B, each with its own duplicated set of registers, controlling its own group of pins.
+If we look again at section [*4.3 Product Mapping*](#product-map) we can see that the PORT peripheral is mapped to memory starting at address 0x41000000. From section 27.6 we can see the offset of each register of PORT. The PORT have two group of registers called A and B, each with its own duplicated set of registers, controlling its own group of pins.
 
 We can use the DIR register to control if the pin should be input (allows reading a external digital signal) or output (allows driving a voltage level out), and OUT to define what voltage level it should output.
 
@@ -601,7 +670,7 @@ In Rust it is very incentivized to avoid casual use of `unsafe` code in Rust pro
 
 But for now, we can use the following code to make our LED blink:
 
-```rust source="src/main.rs@567a7ca"
+```rust source="src/main.rs@5eed065"
 const DIR01: *mut u32 = 0x41000080 as *mut u32;
 const OUT01: *mut u32 = 0x41000090 as *mut u32;
 
@@ -748,11 +817,11 @@ This is would be a Race condition. But Rust was build to make exactly that kind 
 
 We could introduce a runtime check using a Mutex lock or something, but Rust can do better. We can create a type to represent our peripheral. We can create this type in a new module named `port`:
 
-```rust source="src/main.rs@1fcd7d2"
+```rust source="src/main.rs@76e0fd3"
 mod port;
 ```
 
-```rust source="src/port.rs@1fcd7d2"
+```rust source="src/port.rs@76e0fd3"
 /// A token that represents access to the PORT peripheral.
 pub struct PORT(());
 ```
@@ -761,7 +830,7 @@ This a tuple struct with a single private field of type `()`, the unit type. The
 
 Then we add a public method for creating this type:
 
-```rust source="src/port.rs@1fcd7d2"
+```rust source="src/port.rs@76e0fd3"
 pub struct PORT(());
 impl PORT {
     /// Create an new `PORT`.
@@ -778,7 +847,7 @@ impl PORT {
 
 Then we update our previously unsafe function to:
 
-```rust source="src/main.rs@1fcd7d2"
+```rust source="src/main.rs@76e0fd3"
 /// SAFETY: must only be accessed if holding `&mut PORT`.
 const DIR01: *mut u32 = 0x41000080 as *mut u32;
 /// SAFETY: must only be accessed if holding `&mut PORT`.
@@ -809,7 +878,7 @@ Then later `set_led0` receives a `&mut PORT`. In Rust `&mut` means *exclusive re
 
 Main becomes then:
 
-```rust source="src/main.rs@1fcd7d2"
+```rust source="src/main.rs@76e0fd3"
 mod port;
 use crate::port::PORT;
 
@@ -836,7 +905,7 @@ Of course the previous code is very contrived, you would never expose a safe abs
 
 First we can declare some struct to represent the register block:
 
-```rust source="src/port.rs@9cedb77"
+```rust source="src/port.rs@c1e8c20"
 #[repr(C)]
 pub struct PORTRegisterBlock {
     groups: [PORTGroupRegisterBlock; 2],
@@ -865,7 +934,7 @@ Notice that we use the attribute `repr(C, align=0x80)` to make sure the fields a
 
 Then we update our `PORT` type with methods and other types that give a safe and convenient abstraction over the PORT peripheral.
 
-```rust source="src/port.rs@9cedb77"
+```rust source="src/port.rs@c1e8c20"
 #[derive(Clone, Copy)]
 pub enum PortDirection {
     Input,
@@ -988,7 +1057,7 @@ impl PORTGroup<'_> {
 
 We could expose a lot more features of the PORT peripheral, but the code above is already enough for our uses. Finally our application function became as simple as:
 
-```rust source="src/main.rs@9cedb77"
+```rust source="src/main.rs@c1e8c20"
 const LED0: PortPin = PortPin::PB02;
 
 /// Set LED0 On or Off.
@@ -1008,7 +1077,7 @@ In order to have a better separation on what is *hardware abstraction code* and 
 
 We can first define edit our root `Cargo.toml` to define a workspace:
 
-```toml source="Cargo.toml@649a86e"
+```toml source="Cargo.toml@87c7fc5"
 [workspace]
 
 [package]
@@ -1032,7 +1101,7 @@ $ cargo add --path ./pic32cm6408l10-hal
 
 Our `Cargo.toml` then becomes:
 
-```toml source="Cargo.toml@649a86e"
+```toml source="Cargo.toml@87c7fc5"
 [workspace]
 members = ["pic32cm6408l10-hal"]
 
@@ -1051,7 +1120,7 @@ Then we can move `port.rs` to the `pic32cm6408l10-hal/src/`, and the `global_asm
 
 At the end:
 
-```rust source="src/main.rs@649a86e"
+```rust source="src/main.rs@87c7fc5"
 #![no_std]
 #![no_main]
 
@@ -1102,7 +1171,7 @@ pub fn delay_1s() {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@649a86e"
+```rust source="pic32cm6408l10-hal/src/lib.rs@87c7fc5"
 #![no_std]
 
 pub mod port;
@@ -1112,7 +1181,7 @@ core::arch::global_asm! {
 /* Declare `_start` label as a externally visible symbol */
 .global _start
 
-/* specifies that the function `_start` use thumb instruction */
+/* specifies that the symbol `_start` points to a thumb instruction */
 .thumb_func
 
 /* our _start routine */
@@ -1134,7 +1203,7 @@ _start:
     str r0, [r1]
     /* increment r1 by 4, then loop */
     adds r1, #4
-    b .Lcopy_data
+    b .Lzero_bss_loop
 
 /* copy .data from load address to RAM */
 .Lcopy_data:
@@ -1154,7 +1223,7 @@ _start:
     /* increment r0 and r1 by 4, then loop */
     adds r0, #4
     adds r1, #4
-    b .Lcopy_data
+    b .Lcopy_data_loop
 
 /* call the main function. */
 .Lcall_main:
@@ -1191,7 +1260,7 @@ It also have a calibration register that contains a reference value for 10Hz, pl
 
 Based on that we can already create a abstraction for SysTick:
 
-```rust source="pic32cm6408l10-hal/src/systick.rs@30a3a73"
+```rust source="pic32cm6408l10-hal/src/systick.rs@924099b"
 /// Interface for the SysTick Peripheral.
 pub struct SysTick(());
 impl SysTick {
@@ -1316,7 +1385,7 @@ struct SysTickRegisterBlock {
 
 We can also create a `Peripherals` wrapper type over all peripherals of the HAL crate, so the application code need to do only a single `unsafe` call, instead of one per peripheral:
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@30a3a73"
+```rust source="pic32cm6408l10-hal/src/lib.rs@924099b"
 /// Interface for all Peripherals.
 pub struct Peripherals {
     pub port: PORT,
@@ -1341,7 +1410,7 @@ Another thing we need to setup is the timer interruption, or, to be more precise
 
 We can them rewrite our main code as:
 
-```rust source="src/main.rs@30a3a73"
+```rust source="src/main.rs@924099b"
 const LED0: PortPin = PortPin::PB02;
 
 /// Set LED0 On or Off.
@@ -1380,7 +1449,7 @@ For that to work we need to implement SysTick exception handler, so our system d
 
 Previously we implemented only the initial stack pointer and the `Reset` exception handler, directly in the linker. We can instead make a array in Rust with all exception handlers put it in a special section, and then use the linker to put it in the correct place.
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@f3ab34f"
+```rust source="pic32cm6408l10-hal/src/lib.rs@924099b"
 // We declare a extern symbol for each exception handler
 unsafe extern "C" {
     // See Table B1-3 of "ARMv6-M Architecture Reference Manual"
@@ -1417,6 +1486,7 @@ pub union Vector {
     reserved: u32,
 }
 
+#[used]
 #[unsafe(link_section = ".vector_table.handlers")]
 pub static VECTOR_TABLE: [Vector; 47] = [
     // See Table B1-3 of "ARMv6-M Architecture Reference Manual"
@@ -1471,9 +1541,9 @@ pub static VECTOR_TABLE: [Vector; 47] = [
 ];
 ```
 
-And in the linker script:
+I also rename the symbol `_start` to `Reset` in the `global_asm!` block, as that is its actual proper name. Then in the linker script:
 
-```linkerscript source="linker.ld@30a3a73"
+```linkerscript source="linker.ld@924099b"
 SECTIONS {
     /* define the .vector_table at start of FLASH */
     .vector_table ORIGIN(FLASH) : {
@@ -1486,6 +1556,10 @@ SECTIONS {
     }
     // ...
 }
+
+/* Mark `Reset` as the entry so the linker does not warning about missing
+ * `start` */
+ENTRY(Reset)
 ```
 
 We use the `KEEP` statement because by default the linker drops a section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside a `extern` block, but not actually implemented it. That is so we can implement the interrupt handler from application. Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work.[^exception-abi]
@@ -1494,14 +1568,14 @@ We use the `KEEP` statement because by default the linker drops a section with n
 
 The way it is currently the application code would need to implement all interrupt handlers, otherwise a "undefined symbol" error would happen on linking. To avoid that we can adjust our linker to provide a fallback implementation. First define that default handler in our HAL crate:
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@30a3a73"
+```rust source="pic32cm6408l10-hal/src/lib.rs@924099b"
 #[unsafe(export_name = "DefaultExceptionHandler")]
 unsafe extern "C" fn default_exception_handler() {}
 ```
 
 Then in the linker we can use the `PROVIDE` statement use this default exception handler as the fallback symbol for all exceptions. When the application code actually provides the interrupt implementation, the `PROVIDE` statement takes no effect:
 
-```linkerscript source="linker.ld@30a3a73"
+```linkerscript source="linker.ld@924099b"
 PROVIDE(Reset = DefaultExceptionHandler);
 PROVIDE(NMI = DefaultExceptionHandler);
 PROVIDE(HardFault = DefaultExceptionHandler);
@@ -1529,7 +1603,7 @@ PROVIDE(AC = DefaultExceptionHandler);
 
 For our application, the default interrupt handler is enough as we just want to wait for the interrupt to happen, and the peripheral already have a flag for when the timer has reached zero. Now our application code becomes:
 
-```rust source="src/main.rs@30a3a73"
+```rust source="src/main.rs@924099b"
 pub fn delay_1s(sys_tick: &mut SysTick) {
     // Main clock is at 4MHz
     sys_tick.init(4_000_000);
@@ -1559,7 +1633,7 @@ enable the microcontroller pin's pull-up resistor.
 
 Lets start by just reading the button using the PORT peripheral, then we explore interrupts. To read a pin we need to not only configure `DIR` as input, but enable the input buffer in `PINCFG`, and then read the value from `IN`. We also need to enable the pull-up in `PINCFG`. For that we need some extra methods in our `PORT` type:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@cfbae0a"
+```rust source="pic32cm6408l10-hal/src/port.rs@ac37e0c"
 pub struct PortPinConfig {
     // Enable Peripheral Multiplexer
     pub peripheral_multiplexer: bool,
@@ -1622,7 +1696,7 @@ impl PORTGroup<'_> {
 
 Then we can modify our main to, for example, make the led blink faster while the button is being pressed.
 
-```rust source="src/main.rs@cfbae0a"
+```rust source="src/main.rs@ac37e0c"
 // Low level means pressed
 const SW0: PortPin = PortPin::PB03;
 
@@ -1690,7 +1764,7 @@ For interrupts to work we need get a couple more peripherals working:
 
 Here is are the code for each peripheral:
 
-```rust source="pic32cm6408l10-hal/src/mclk.rs@6c8b5f2"
+```rust source="pic32cm6408l10-hal/src/mclk.rs@e8da906"
 pub struct MCLK(());
 impl MCLK {
     /// Create an new `MCLK`.
@@ -1789,7 +1863,7 @@ pub enum MclkPeripheral {
 
 ```
 
-```rust source="pic32cm6408l10-hal/src/nvic.rs@6c8b5f2"
+```rust source="pic32cm6408l10-hal/src/nvic.rs@e8da906"
 pub struct NVIC(());
 impl NVIC {
     /// Create an new `NVIC`.
@@ -1868,7 +1942,7 @@ pub enum NvicInterrupt {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/eic.rs@6c8b5f2"
+```rust source="pic32cm6408l10-hal/src/eic.rs@e8da906"
 pub struct EIC(());
 impl EIC {
     /// Create an new `EIC`.
@@ -2002,7 +2076,7 @@ impl TryFrom<u8> for EicSensing {
 
 And our new `PORT` API for configuring the pin matrix:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@6c8b5f2"
+```rust source="pic32cm6408l10-hal/src/port.rs@e8da906"
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PortPin {
     group: PortGroup,
@@ -2054,7 +2128,7 @@ impl PORTGroup<'_> {
 
 Then in our application code we enable the peripheral multiplexer for our pin, set its peripheral function to EXTINT\[3\], enable the clock for EIC, configure EIC to interrupt on level low of EXTINT\[3\], and finally enable EIC interrupts in NVIC:
 
-```rust source="src/main.rs@6c8b5f2"
+```rust source="src/main.rs@e8da906"
 fn config_sw0_interrupt(
     port: &mut PORT,
     mclk: &mut MCLK,
@@ -2091,7 +2165,7 @@ With this, if you press the button the EIC interrupt flag should activate, makin
 
 So we need to overwrite the default interrupt handler with one that clears the pending flag of the EIC peripheral. We can also invert the interrupt from level low to level high, so it only interrupts again when the button is release. And we can also set a global variable to keep track of the button state so we can read it from `main` after each `wait_for_interrupt`:
 
-```rust source="src/main.rs@6c8b5f2"
+```rust source="src/main.rs@e8da906"
 static BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(export_name = "EIC")]
@@ -2169,7 +2243,7 @@ To make things safe, we will encapsulate this mechanism inside a `critical_secti
 
 The abstraction becomes like this:
 
-```rust source="pic32cm6408l10-hal/src/critical_section.rs@62c1aec"
+```rust source="pic32cm6408l10-hal/src/critical_section.rs@80648ec"
 use core::{arch::asm, cell::UnsafeCell};
 
 pub struct Mutex<T> {
@@ -2257,7 +2331,7 @@ fn enable_interrupts() {
 
 Then in our application we declare a global `Mutex<Option<EIC>>`, in `main` we move the `EIC` we have to this global, and when we need to access it we use a `critical_section`:
 
-```rust source="src/main.rs@62c1aec"
+```rust source="src/main.rs@80648ec"
 static BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 static EIC: Mutex<Option<EIC>> = Mutex::new(None);
 
