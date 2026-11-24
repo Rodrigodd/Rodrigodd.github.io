@@ -15,13 +15,14 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::IsTerminal;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
-use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use anyhow::{Context, Result, anyhow, bail};
+
+use crate::diagnostic::Diagnostic;
 
 /// A git repository with reference code, hosted on GitHub.
 pub struct Repo {
@@ -119,7 +120,7 @@ fn github_url(remote: &str) -> Option<String> {
 pub struct Origin<'a> {
     pub path: &'a Path,
     /// The whole file, front matter included.
-    pub text: &'a str,
+    pub text: &'a Arc<str>,
     /// The byte offset of the Markdown body in `text`.
     pub body_offset: usize,
 }
@@ -149,23 +150,13 @@ impl Origin<'_> {
         }
     }
 
-    fn warn(&self, title: &str, annotations: &[(Range<usize>, String)]) {
-        let mut snippet = Snippet::source(self.text).path(self.path.to_string_lossy());
-        for (i, (span, label)) in annotations.iter().enumerate() {
-            let kind = if i == 0 {
-                AnnotationKind::Primary
-            } else {
-                AnnotationKind::Context
-            };
-            snippet = snippet.annotation(kind.span(span.clone()).label(label));
+    fn warn(&self, title: &str, annotations: Vec<(Range<usize>, String)>) -> Diagnostic {
+        Diagnostic {
+            title: title.to_string(),
+            path: self.path.to_path_buf(),
+            source: self.text.clone(),
+            annotations,
         }
-        let report = &[Level::WARNING.primary_title(title).element(snippet)];
-        let renderer = if std::io::stderr().is_terminal() {
-            Renderer::styled()
-        } else {
-            Renderer::plain()
-        };
-        eprintln!("{}\n", renderer.render(report));
     }
 }
 
@@ -186,9 +177,14 @@ pub struct Header {
     pub url: Option<String>,
 }
 
-/// Resolve the header of a code block, printing a warning if the file, or
-/// the snippet in it, can't be found.
-pub fn resolve(block: &Block, repo: Option<&Repo>, origin: Option<&Origin>) -> Header {
+/// Resolve the header of a code block, adding a warning to `diagnostics` if
+/// the file, or the snippet in it, can't be found.
+pub fn resolve(
+    block: &Block,
+    repo: Option<&Repo>,
+    origin: Option<&Origin>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Header {
     let (path, rev) = match block.source.rsplit_once('@') {
         Some((path, rev)) => (path, Some(rev)),
         None => (block.source, None),
@@ -197,9 +193,9 @@ pub fn resolve(block: &Block, repo: Option<&Repo>, origin: Option<&Origin>) -> H
         path: path.to_string(),
         url,
     };
-    let warn = |title: &str, annotations: &[(Range<usize>, String)]| {
+    let mut warn = |title: &str, annotations: Vec<(Range<usize>, String)>| {
         if let Some(origin) = origin {
-            origin.warn(title, annotations);
+            diagnostics.push(origin.warn(title, annotations));
         }
     };
     let source_span = || {
@@ -211,14 +207,14 @@ pub fn resolve(block: &Block, repo: Option<&Repo>, origin: Option<&Origin>) -> H
     let Some(repo) = repo else {
         warn(
             "code block has a `source`, but the front matter has no `source` repository",
-            &[(source_span(), String::new())],
+            vec![(source_span(), String::new())],
         );
         return header(None);
     };
     let Some(commit) = repo.commit(rev) else {
         warn(
             &format!("unknown revision `{}`", rev.unwrap_or_default()),
-            &[(
+            vec![(
                 source_span(),
                 format!("not found in {}", repo.dir.display()),
             )],
@@ -238,7 +234,7 @@ pub fn resolve(block: &Block, repo: Option<&Repo>, origin: Option<&Origin>) -> H
     let Some(file) = repo.file(&commit, path) else {
         warn(
             &format!("`{path}` not found"),
-            &[(
+            vec![(
                 source_span(),
                 format!("no such file at commit {}", &commit[..10]),
             )],
@@ -261,7 +257,7 @@ pub fn resolve(block: &Block, repo: Option<&Repo>, origin: Option<&Origin>) -> H
                 ));
             }
             annotations.push((source_span(), format!("at commit {}", &commit[..10])));
-            warn("code block doesn't match its source", &annotations);
+            warn("code block doesn't match its source", annotations);
             header(Some(blob))
         }
     }

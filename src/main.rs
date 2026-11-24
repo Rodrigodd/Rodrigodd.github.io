@@ -2,6 +2,7 @@ mod build;
 mod code_source;
 mod config;
 mod content;
+mod diagnostic;
 mod feed;
 mod highlight;
 mod markdown;
@@ -11,60 +12,61 @@ mod serve;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 
-use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
 
-const USAGE: &str = "\
-usage: site <command> [options]
+use crate::build::BuildOptions;
+use crate::diagnostic::MessageFormat;
 
-commands:
-  build    build the site into _site/
-  serve    build, serve the site and rebuild it on changes
+#[derive(Parser)]
+#[command(about = "Build and serve the site")]
+struct Cli {
+    /// How warnings are printed.
+    #[arg(long, value_enum, global = true, default_value_t = MessageFormat::Human)]
+    message_format: MessageFormat,
 
-serve options:
-  --bind <ip>    address to listen on (default: 127.0.0.1), e.g. `0.0.0.0` for
-                 all IPv4 interfaces, or `::` for all IPv6 (and, on most
-                 systems, IPv4) interfaces; can be repeated
-  --port <port>  port to listen on (default: 4000)";
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Build the site into _site/.
+    Build,
+    /// Build, serve the site and rebuild it on changes.
+    Serve {
+        /// Address to listen on, e.g. `0.0.0.0` for all IPv4 interfaces, or
+        /// `::` for all IPv6 (and, on most systems, IPv4) interfaces; can be
+        /// repeated [default: 127.0.0.1]
+        #[arg(long = "bind", value_name = "IP")]
+        addrs: Vec<IpAddr>,
+        /// Port to listen on.
+        #[arg(long, default_value_t = 4000)]
+        port: u16,
+    },
+}
 
 fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
     let root = Path::new(".");
     let out = Path::new("_site");
-    let mut args = std::env::args().skip(1);
-    let command = args.next();
-    match command.as_deref() {
-        Some("build") => {
-            build::build(root, out, None)?;
+    match cli.command {
+        Command::Build => {
+            let output = build::build(&BuildOptions {
+                root,
+                out,
+                dev_script: None,
+            })?;
+            for d in &output.diagnostics {
+                d.emit(cli.message_format);
+            }
             println!("site built into {}", out.display());
         }
-        Some("serve") => {
-            let mut addrs = Vec::new();
-            let mut port = 4000;
-            while let Some(arg) = args.next() {
-                let mut value = || {
-                    args.next()
-                        .with_context(|| format!("missing value for {arg}"))
-                };
-                match arg.as_str() {
-                    "--bind" => {
-                        let ip = value()?;
-                        addrs.push(
-                            ip.parse()
-                                .with_context(|| format!("invalid IP address {ip:?}"))?,
-                        );
-                    }
-                    "--port" => {
-                        let p = value()?;
-                        port = p.parse().with_context(|| format!("invalid port {p:?}"))?;
-                    }
-                    _ => bail!("unknown option {arg}\n\n{USAGE}"),
-                }
-            }
+        Command::Serve { mut addrs, port } => {
             if addrs.is_empty() {
                 addrs.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
             }
-            serve::serve(root, out, &addrs, port)?
+            serve::serve(root, out, &addrs, port, cli.message_format)?
         }
-        _ => bail!("{USAGE}"),
     }
     Ok(())
 }

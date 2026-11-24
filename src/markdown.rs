@@ -11,6 +11,7 @@ use comrak::options::Plugins;
 use comrak::{Arena, Options, format_html_with_plugins, parse_document};
 
 use crate::code_source::{self, Block, Origin, Repo};
+use crate::diagnostic::Diagnostic;
 use crate::highlight::{escape_html, highlight};
 
 /// Resolves a link to another Markdown file (e.g. `2022-10-16-bf_compiler-part1.md`)
@@ -21,6 +22,9 @@ pub struct Rendered {
     pub html: String,
     /// The plain text of the first paragraph, used for descriptions and feed summaries.
     pub excerpt: String,
+    /// Warnings about the Markdown, e.g. code blocks that don't match their
+    /// `source`.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 /// Where the `source` attribute of code blocks points to (see
@@ -72,8 +76,9 @@ pub fn render(
         .descendants()
         .filter(|n| matches!(n.data().value, NodeValue::CodeBlock(_)))
         .collect();
+    let mut diagnostics = Vec::new();
     for node in code_blocks {
-        add_source_header(node, sources);
+        add_source_header(node, sources, &mut diagnostics);
     }
 
     let excerpt = root
@@ -91,7 +96,11 @@ pub fn render(
     plugins.render.codefence_syntax_highlighter = Some(&Highlighter);
     let mut html = String::new();
     format_html_with_plugins(root, &options, &mut html, &plugins)?;
-    Ok(Rendered { html, excerpt })
+    Ok(Rendered {
+        html,
+        excerpt,
+        diagnostics,
+    })
 }
 
 /// If the code block `node` has a `source` attribute in its info string (e.g.
@@ -99,7 +108,7 @@ pub fn render(
 /// its `pre`, so the header is in the same scroll container as the code (see
 /// `sass/main.scss`). The `pre` gets the class `with-header`, and the header
 /// is a `span`, as a `pre` can only contain phrasing content.
-fn add_source_header(node: &AstNode, sources: &CodeSources) {
+fn add_source_header(node: &AstNode, sources: &CodeSources, diagnostics: &mut Vec<Diagnostic>) {
     let mut data = node.data_mut();
     let fence_line = data.sourcepos.start.line;
     let NodeValue::CodeBlock(block) = &data.value else {
@@ -119,6 +128,7 @@ fn add_source_header(node: &AstNode, sources: &CodeSources) {
         },
         sources.repo,
         sources.origin.as_ref(),
+        diagnostics,
     );
 
     let path = escape_html(&header.path);

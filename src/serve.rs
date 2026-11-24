@@ -11,7 +11,8 @@ use anyhow::Result;
 use notify::{RecursiveMode, Watcher};
 use tiny_http::{Header, Response, Server};
 
-use crate::build;
+use crate::build::{self, BuildOptions};
+use crate::diagnostic::MessageFormat;
 
 const WATCHED: &[&str] = &["posts", "pages", "templates", "sass", "static", "site.toml"];
 
@@ -30,16 +31,36 @@ window.addEventListener("load", () => {
 });
 </script>"#;
 
-fn rebuild(root: &Path, out: &Path, version: &AtomicU64) {
-    match build::build(root, out, Some(RELOAD_SCRIPT)) {
-        Ok(()) => println!("site rebuilt"),
+fn rebuild(root: &Path, out: &Path, format: MessageFormat, version: &AtomicU64) {
+    let options = BuildOptions {
+        root,
+        out,
+        dev_script: Some(RELOAD_SCRIPT),
+    };
+    match build::build(&options) {
+        Ok(output) => {
+            for d in &output.diagnostics {
+                d.emit(format);
+            }
+            match output.diagnostics.len() {
+                0 => println!("site rebuilt"),
+                1 => println!("site rebuilt (1 warning)"),
+                n => println!("site rebuilt ({n} warnings)"),
+            }
+        }
         Err(e) => eprintln!("build failed: {e:?}"),
     }
     version.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Serve the site on each of the `addrs`.
-pub fn serve(root: &Path, out: &Path, addrs: &[IpAddr], port: u16) -> Result<()> {
+/// Serve the site on each of the `addrs`, printing build warnings in `format`.
+pub fn serve(
+    root: &Path,
+    out: &Path,
+    addrs: &[IpAddr],
+    port: u16,
+    format: MessageFormat,
+) -> Result<()> {
     // Bind every address first, so that an error is reported before building.
     let servers = addrs
         .iter()
@@ -49,7 +70,7 @@ pub fn serve(root: &Path, out: &Path, addrs: &[IpAddr], port: u16) -> Result<()>
         })
         .collect::<Result<Vec<_>>>()?;
     let version = Arc::new(AtomicU64::new(0));
-    rebuild(root, out, &version);
+    rebuild(root, out, format, &version);
 
     let (tx, rx) = std::sync::mpsc::channel();
     let mut watcher = notify::recommended_watcher(tx)?;
@@ -71,7 +92,7 @@ pub fn serve(root: &Path, out: &Path, addrs: &[IpAddr], port: u16) -> Result<()>
                 }
                 // Wait for a burst of events (e.g. an editor saving) to end.
                 while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
-                rebuild(&root, &out, &version);
+                rebuild(&root, &out, format, &version);
             }
         });
     }

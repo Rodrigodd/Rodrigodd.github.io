@@ -1,6 +1,7 @@
 //! Loading of posts and pages from disk.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -30,7 +31,7 @@ pub struct Post {
     pub source_repo: Option<PathBuf>,
     pub path: PathBuf,
     /// The whole file, front matter included.
-    pub text: String,
+    pub text: Arc<str>,
     /// The byte offset of `markdown` in `text`.
     pub body_offset: usize,
 }
@@ -118,7 +119,7 @@ fn load_post(path: &Path) -> Result<Post> {
         source_repo: fm.source,
         path: path.to_path_buf(),
         body_offset,
-        text,
+        text: text.into(),
     })
 }
 

@@ -11,6 +11,7 @@ use walkdir::WalkDir;
 use crate::code_source::{Origin, Repo};
 use crate::config::Config;
 use crate::content::{self, Post};
+use crate::diagnostic::Diagnostic;
 use crate::highlight::{self, escape_html};
 use crate::markdown::CodeSources;
 use crate::{feed, markdown, reading_time};
@@ -166,9 +167,29 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Build the site in `root` into the `out` directory. `dev_script` is HTML
-/// injected at the end of every page, used by the dev server for live reload.
-pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
+pub struct BuildOptions<'a> {
+    /// The directory with the site's sources.
+    pub root: &'a Path,
+    /// The directory the site is built into.
+    pub out: &'a Path,
+    /// HTML injected at the end of every page, used by the dev server for
+    /// live reload.
+    pub dev_script: Option<&'a str>,
+}
+
+pub struct BuildOutput {
+    /// Warnings found while building, for the caller to print.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Build the site.
+pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
+    let &BuildOptions {
+        root,
+        out,
+        dev_script,
+    } = options;
+    let mut diagnostics = Vec::new();
     let config = Config::load(&root.join("site.toml"))?;
     let posts = content::load_posts(&root.join("posts"))?;
     let pages = content::load_pages(&root.join("pages"))?;
@@ -195,7 +216,7 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
 
     let posts: Vec<RenderedPost> = posts
         .into_iter()
-        .map(|post| {
+        .map(|post| -> Result<_> {
             let repo = post
                 .source_repo
                 .as_ref()
@@ -211,6 +232,7 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
             };
             let r = markdown::render(&post.markdown, &resolve_link, &sources)
                 .with_context(|| format!("rendering post {}", post.name))?;
+            diagnostics.extend(r.diagnostics);
             Ok(RenderedPost {
                 post,
                 html: r.html,
@@ -285,7 +307,9 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
 
     for page in &pages {
         let content = if page.is_markdown {
-            markdown::render(&page.body, &resolve_link, &CodeSources::default())?.html
+            let r = markdown::render(&page.body, &resolve_link, &CodeSources::default())?;
+            diagnostics.extend(r.diagnostics);
+            r.html
         } else {
             page.body.clone()
         };
@@ -301,5 +325,5 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
     }
 
     write(out, "/feed.xml", &feed::atom(&config, &posts))?;
-    Ok(())
+    Ok(BuildOutput { diagnostics })
 }
