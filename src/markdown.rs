@@ -6,10 +6,11 @@ use std::fmt;
 
 use anyhow::{Result, bail};
 use comrak::adapters::SyntaxHighlighterAdapter;
-use comrak::nodes::NodeValue;
+use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 use comrak::options::Plugins;
 use comrak::{Arena, Options, format_html_with_plugins, parse_document};
 
+use crate::code_source::{self, Block, Origin, Repo};
 use crate::highlight::{escape_html, highlight};
 
 /// Resolves a link to another Markdown file (e.g. `2022-10-16-bf_compiler-part1.md`)
@@ -22,7 +23,21 @@ pub struct Rendered {
     pub excerpt: String,
 }
 
-pub fn render(markdown: &str, resolve_link: LinkResolver) -> Result<Rendered> {
+/// Where the `source` attribute of code blocks points to (see
+/// [`code_source`]).
+#[derive(Default)]
+pub struct CodeSources<'a> {
+    /// The repository named by the `source` of the front matter.
+    pub repo: Option<&'a Repo>,
+    /// The file being rendered, for pointing warnings at it.
+    pub origin: Option<Origin<'a>>,
+}
+
+pub fn render(
+    markdown: &str,
+    resolve_link: LinkResolver,
+    sources: &CodeSources,
+) -> Result<Rendered> {
     let mut options = Options::default();
     options.extension.table = true;
     options.extension.footnotes = true;
@@ -52,6 +67,15 @@ pub fn render(markdown: &str, resolve_link: LinkResolver) -> Result<Rendered> {
         bail!("broken links: {}", broken.join(", "));
     }
 
+    // Give code blocks with a `source` attribute a header with the file path.
+    let code_blocks: Vec<_> = root
+        .descendants()
+        .filter(|n| matches!(n.data().value, NodeValue::CodeBlock(_)))
+        .collect();
+    for node in code_blocks {
+        add_source_header(node, sources);
+    }
+
     let excerpt = root
         .children()
         .find(|n| matches!(n.data().value, NodeValue::Paragraph))
@@ -68,6 +92,76 @@ pub fn render(markdown: &str, resolve_link: LinkResolver) -> Result<Rendered> {
     let mut html = String::new();
     format_html_with_plugins(root, &options, &mut html, &plugins)?;
     Ok(Rendered { html, excerpt })
+}
+
+/// If the code block `node` has a `source` attribute in its info string (e.g.
+/// ```` ```rust source="src/main.rs" ````), render it with a header inside
+/// its `pre`, so the header is in the same scroll container as the code (see
+/// `sass/main.scss`). The `pre` gets the class `with-header`, and the header
+/// is a `span`, as a `pre` can only contain phrasing content.
+fn add_source_header(node: &AstNode, sources: &CodeSources) {
+    let mut data = node.data_mut();
+    let fence_line = data.sourcepos.start.line;
+    let NodeValue::CodeBlock(block) = &data.value else {
+        return;
+    };
+    let (lang, attrs) = parse_info(&block.info);
+    let Some(source) = attrs.iter().find(|(k, _)| *k == "source").map(|(_, v)| *v) else {
+        return;
+    };
+    let lines = attrs.iter().find(|(k, _)| *k == "lines").map(|(_, v)| *v);
+    let header = code_source::resolve(
+        &Block {
+            source,
+            lines,
+            code: &block.literal,
+            fence_line,
+        },
+        sources.repo,
+        sources.origin.as_ref(),
+    );
+
+    let path = escape_html(&header.path);
+    let title = match &header.url {
+        Some(url) => format!("<a href=\"{}\">{path}</a>", escape_html(url)),
+        None => format!("<span>{path}</span>"),
+    };
+    // Like comrak renders code blocks (see `Highlighter` below).
+    let class = if lang.is_empty() {
+        String::new()
+    } else {
+        format!(" class=\"language-{}\"", escape_html(lang))
+    };
+    let html = format!(
+        "<pre class=\"with-header\"><span class=\"code-header\">{title}</span>\
+         <code{class}>{}</code></pre>\n",
+        highlight(lang, &block.literal)
+    );
+    data.value = NodeValue::HtmlBlock(NodeHtmlBlock {
+        block_type: 6,
+        literal: html,
+    });
+}
+
+/// Split the info string of a code block into its language and its
+/// attributes, e.g. `rust source="src/main.rs" lines=1-3`.
+fn parse_info(info: &str) -> (&str, Vec<(&str, &str)>) {
+    let info = info.trim();
+    let (lang, mut rest) = info.split_once(char::is_whitespace).unwrap_or((info, ""));
+    let mut attrs = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        let Some((key, value)) = rest.split_once('=') else {
+            break;
+        };
+        let (value, tail) = match value.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+            None => value.split_once(char::is_whitespace).unwrap_or((value, "")),
+        };
+        attrs.push((key.trim(), value));
+        rest = tail;
+    }
+    (lang, attrs)
 }
 
 /// Returns `None` if `url` is not a link to a Markdown file, and `Some(None)`

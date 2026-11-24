@@ -12,7 +12,7 @@ mod linkerscript;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use anyhow::Result;
-use arborium::theme::builtin;
+use arborium::theme::{Theme, builtin};
 use arborium::{GrammarStore, Highlighter};
 
 static HIGHLIGHTER: LazyLock<Mutex<Highlighter>> = LazyLock::new(|| {
@@ -56,10 +56,27 @@ pub fn highlight(lang: &str, code: &str) -> String {
 /// The CSS for the highlighted code, with a light and a dark theme following
 /// the system preference.
 pub fn css() -> Result<String> {
-    let light = builtin::github_light().to_css("pre > code");
-    let dark = builtin::github_dark().to_css("pre > code");
+    let light = theme_css(&builtin::github_light());
+    let dark = theme_css(&builtin::github_dark());
     // The themes use CSS nesting; compile them to plain CSS.
     let scss = format!("{light}\n@media (prefers-color-scheme: dark) {{\n{dark}\n}}\n");
     grass::from_string(scss, &grass::Options::default())
         .map_err(|e| anyhow::anyhow!("compiling highlight css: {e}"))
+}
+
+/// The CSS of a theme for code blocks, plus its base colors as variables on
+/// `:root`, for styling other elements to match the code blocks (like the
+/// headers of code blocks in `sass/main.scss`):
+///
+/// - `--code-bg`: the background of code blocks;
+/// - `--code-fg`: the default text color.
+fn theme_css(theme: &Theme) -> String {
+    let mut vars = String::new();
+    if let Some(bg) = &theme.background {
+        vars += &format!("  --code-bg: {};\n", bg.to_hex());
+    }
+    if let Some(fg) = &theme.foreground {
+        vars += &format!("  --code-fg: {};\n", fg.to_hex());
+    }
+    format!(":root {{\n{vars}}}\n{}", theme.to_css("pre > code"))
 }

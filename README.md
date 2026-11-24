@@ -26,6 +26,14 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
   `[part 1](2022-10-16-bf_compiler-part1.md)`. Don't change the `date` or the
   file name of a published post: they define its URL and its id in the feed, and
   feed readers would show it as a new post.
+- `code/`: reference code of posts, as git submodules (clone with
+  `--recurse-submodules`, or run `git submodule update --init`). A post points
+  to one with `source: code/<repo>` in its front matter, and a code block names
+  the file it comes from, at an optional commit or tag, with
+  ```` ```rust source="src/main.rs@cfbae0a" ````. The block gets a header with
+  the path, linking to the file on GitHub at the lines the snippet was found at
+  (or at `lines="10-25"`). A warning is printed if the file or snippet isn't
+  found; see `src/code_source.rs` for how snippets are matched.
 - `pages/`: other pages (Markdown or HTML), with a `layout` in the front matter.
 - `templates/`: [minijinja](https://docs.rs/minijinja) templates.
 - `sass/`: the stylesheet, including the vendored [minima](https://github.com/jekyll/minima) theme.
@@ -38,6 +46,7 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
     (to support another language, enable its `lang-*` feature in `Cargo.toml`),
     and `highlight/fallback.rs`: hand-written highlighters for languages that
     arborium doesn't support (Brainfuck and Cranelift IR);
+  - `code_source.rs`: the headers of code blocks with a `source`;
   - `feed.rs`: the Atom feed;
   - `build.rs`, `serve.rs`: the commands.
 

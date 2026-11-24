@@ -33,6 +33,54 @@ pre {
     }
 }
 
+// A code block with a header with the file it comes from (see
+// src/code_source.rs). The header is inside the `pre`, so it scrolls with the
+// code, and the `pre` is a one-column grid as wide as the widest of the header
+// and the code box (and at least as wide as the `pre`), so both have the same
+// width.
+pre.with-header {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr);
+
+    > code {
+        width: auto;
+        min-width: 0;
+        border-top: 0;
+        border-top-left-radius: 0;
+        border-top-right-radius: 0;
+    }
+}
+
+// The header itself. Its colors come from the highlight theme (the `--code-*`
+// variables, defined in highlight.css by src/highlight.rs).
+.code-header {
+    --code-surface: color-mix(in oklab, var(--code-bg), var(--code-fg) 4%);
+    --code-header: color-mix(in oklab, var(--code-fg), var(--code-bg) 30%);
+    display: block;
+    padding: 2px 12px;
+    background: var(--code-surface);
+    border: 1px solid $border-color-01;
+    border-bottom: 0;
+    border-radius: 3px 3px 0 0;
+    font-family: $code-font-family;
+    font-size: 0.8em;
+
+    a,
+    a:visited {
+        color: var(--code-header);
+        text-decoration: none;
+        // Keep the path in view when the code is scrolled horizontally (13px
+        // is the padding plus the border of the header).
+        display: inline-block;
+        position: sticky;
+        left: 13px;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+}
+
 // On narrow screens, where the column takes the whole screen, code blocks
 // scroll across the whole screen width, while still starting aligned with the
 // text.

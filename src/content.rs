@@ -13,6 +13,9 @@ pub struct FrontMatter {
     pub modified_date: Option<String>,
     pub layout: Option<String>,
     pub permalink: Option<String>,
+    /// A git repository with the reference code of a post, relative to the
+    /// site root, that code blocks can link to (see `code_source.rs`).
+    pub source: Option<PathBuf>,
 }
 
 pub struct Post {
@@ -24,6 +27,12 @@ pub struct Post {
     /// e.g. `/2022/10/21/bf_compiler-part1.html`
     pub url: String,
     pub markdown: String,
+    pub source_repo: Option<PathBuf>,
+    pub path: PathBuf,
+    /// The whole file, front matter included.
+    pub text: String,
+    /// The byte offset of `markdown` in `text`.
+    pub body_offset: usize,
 }
 
 pub struct Page {
@@ -98,6 +107,7 @@ fn load_post(path: &Path) -> Result<Post> {
     // Like Jekyll's default permalink `/:year/:month/:day/:title.html`, which
     // uses the date from the front matter, not from the file name.
     let url = format!("/{}/{}.html", date.format("%Y/%m/%d"), slug);
+    let body_offset = body.as_ptr() as usize - text.as_ptr() as usize;
     Ok(Post {
         name,
         title,
@@ -105,6 +115,10 @@ fn load_post(path: &Path) -> Result<Post> {
         modified_date,
         url,
         markdown: body.to_string(),
+        source_repo: fm.source,
+        path: path.to_path_buf(),
+        body_offset,
+        text,
     })
 }
 

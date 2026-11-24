@@ -8,9 +8,11 @@ use serde::Serialize;
 use serde_json::json;
 use walkdir::WalkDir;
 
+use crate::code_source::{Origin, Repo};
 use crate::config::Config;
 use crate::content::{self, Post};
 use crate::highlight::{self, escape_html};
+use crate::markdown::CodeSources;
 use crate::{feed, markdown, reading_time};
 
 pub struct RenderedPost {
@@ -194,7 +196,20 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
     let posts: Vec<RenderedPost> = posts
         .into_iter()
         .map(|post| {
-            let r = markdown::render(&post.markdown, &resolve_link)
+            let repo = post
+                .source_repo
+                .as_ref()
+                .map(|dir| Repo::open(&root.join(dir)))
+                .transpose()?;
+            let sources = CodeSources {
+                repo: repo.as_ref(),
+                origin: Some(Origin {
+                    path: &post.path,
+                    text: &post.text,
+                    body_offset: post.body_offset,
+                }),
+            };
+            let r = markdown::render(&post.markdown, &resolve_link, &sources)
                 .with_context(|| format!("rendering post {}", post.name))?;
             Ok(RenderedPost {
                 post,
@@ -270,7 +285,7 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
 
     for page in &pages {
         let content = if page.is_markdown {
-            markdown::render(&page.body, &resolve_link)?.html
+            markdown::render(&page.body, &resolve_link, &CodeSources::default())?.html
         } else {
             page.body.clone()
         };
