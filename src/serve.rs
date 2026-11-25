@@ -3,35 +3,70 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
 use notify::{RecursiveMode, Watcher};
-use tiny_http::{Header, Response, Server};
+use tiny_http::{Header, Request, Response, Server};
+use tungstenite::protocol::Role;
+use tungstenite::{Message, WebSocket};
 
 use crate::build::{self, BuildOptions};
 use crate::diagnostic::MessageFormat;
 
 const WATCHED: &[&str] = &["posts", "pages", "templates", "sass", "static", "site.toml"];
 
-/// Polls the server and reloads the page when the site is rebuilt.
+/// Listens on a WebSocket and reloads the page when the site is rebuilt.
+///
+/// The server sends the site version on connect and after each rebuild. If the
+/// connection is lost (e.g. the server restarted), the script keeps trying to
+/// reconnect, and reloads the page once it succeeds.
 const RELOAD_SCRIPT: &str = r#"<script>
-// Start polling only after the page has loaded, to not delay its load event.
+// Connect only after the page has loaded, to not delay its load event.
 window.addEventListener("load", () => {
   let version = null;
-  setInterval(async () => {
-    try {
-      const v = await (await fetch("/__version")).text();
-      if (version !== null && v !== version) location.reload();
-      version = v;
-    } catch (e) {}
-  }, 1000);
+  let lost = false;
+  const connect = () => {
+    const ws = new WebSocket(`ws://${location.host}/__reload`);
+    ws.onmessage = (e) => {
+      if (lost || (version !== null && e.data !== version)) location.reload();
+      version = e.data;
+    };
+    ws.onclose = () => {
+      lost = version !== null;
+      setTimeout(connect, 1000);
+    };
+  };
+  connect();
 });
 </script>"#;
 
-fn rebuild(root: &Path, out: &Path, format: MessageFormat, version: &AtomicU64) {
+/// The number of times the site was rebuilt, and a way to wait for the next one.
+#[derive(Default)]
+struct Version {
+    value: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl Version {
+    fn get(&self) -> u64 {
+        *self.value.lock().unwrap()
+    }
+
+    fn increment(&self) {
+        *self.value.lock().unwrap() += 1;
+        self.changed.notify_all();
+    }
+
+    /// Block until the version is different from `seen`, and return it.
+    fn wait_change(&self, seen: u64) -> u64 {
+        let guard = self.value.lock().unwrap();
+        *self.changed.wait_while(guard, |v| *v == seen).unwrap()
+    }
+}
+
+fn rebuild(root: &Path, out: &Path, format: MessageFormat, version: &Version) {
     let options = BuildOptions {
         root,
         out,
@@ -50,7 +85,7 @@ fn rebuild(root: &Path, out: &Path, format: MessageFormat, version: &AtomicU64) 
         }
         Err(e) => eprintln!("build failed: {e:?}"),
     }
-    version.fetch_add(1, Ordering::SeqCst);
+    version.increment();
 }
 
 /// Serve the site on each of the `addrs`, printing build warnings in `format`.
@@ -69,7 +104,7 @@ pub fn serve(
             Server::http(addr).map_err(|e| anyhow::anyhow!("binding {addr}: {e}"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let version = Arc::new(AtomicU64::new(0));
+    let version = Arc::new(Version::default());
     rebuild(root, out, format, &version);
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -108,7 +143,7 @@ pub fn serve(
     Ok(())
 }
 
-fn handle_requests(server: &Server, out: &Path, version: &AtomicU64) {
+fn handle_requests(server: &Server, out: &Path, version: &Arc<Version>) {
     for request in server.incoming_requests() {
         let url = request
             .url()
@@ -116,15 +151,43 @@ fn handle_requests(server: &Server, out: &Path, version: &AtomicU64) {
             .next()
             .unwrap_or("/")
             .to_string();
-        let response = if url == "/__version" {
-            Response::from_string(version.load(Ordering::SeqCst).to_string()).boxed()
-        } else {
-            match resolve(out, &url) {
-                Some(path) => file_response(&path, 200),
-                None => file_response(&out.join("404.html"), 404),
-            }
+        if url == "/__reload" {
+            let version = version.clone();
+            std::thread::spawn(move || notify_reloads(request, &version));
+            continue;
+        }
+        let response = match resolve(out, &url) {
+            Some(path) => file_response(&path, 200),
+            None => file_response(&out.join("404.html"), 404),
         };
         let _ = request.respond(response);
+    }
+}
+
+/// Upgrade `request` to a WebSocket, and send the site version through it on
+/// connect and after every rebuild, until the client disconnects.
+fn notify_reloads(request: Request, version: &Version) {
+    let key = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Sec-WebSocket-Key"))
+        .map(|h| h.value.as_bytes().to_vec());
+    let Some(key) = key else {
+        let _ =
+            request.respond(Response::from_string("expected a WebSocket").with_status_code(400));
+        return;
+    };
+    let accept = tungstenite::handshake::derive_accept_key(&key);
+    let response = Response::empty(101)
+        .with_header(Header::from_bytes("Sec-WebSocket-Accept", accept).unwrap());
+    let stream = request.upgrade("websocket", response);
+    let mut ws = WebSocket::from_raw_socket(stream, Role::Server, None);
+
+    // The client never sends anything, so a closed connection is only noticed
+    // when a send fails, after the next rebuild.
+    let mut seen = version.get();
+    while ws.send(Message::text(seen.to_string())).is_ok() {
+        seen = version.wait_change(seen);
     }
 }
 
