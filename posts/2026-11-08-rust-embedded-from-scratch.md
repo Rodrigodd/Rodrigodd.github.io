@@ -10,7 +10,6 @@ source: code/embedded-rust-from-scratch
 > - check if I didn't explain that the section addresses are only used by the programing tool.
 > - render footnotes bleow the current paragraph, and add a lot more of them.
 > - add PIC32CM PL10 pinout image somewhere.
-> - add photos and GIF's of the device working.
 > - replace _start by Reset? Be more precise when building the vector table.
 > - be more precise about unsafe vs unsound.
 > - LED turns on GND (fix code)
@@ -28,6 +27,8 @@ First thing, we need to know what kind of hardware we are targeting. In my case,
 
 [devkit]: https://www.microchip.com/en-us/development-tool/ev10p22a
 [PIC32CM6408PL10048]: https://www.microchip.com/en-us/product/pic32cm6408pl10048
+
+![](/assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp)
 
 The microcontroller is what we are most interested. The first we need to know about it is its Instruction Set Architecture (ISA). The ISA defines what instructions the microcontroller CPU is capable to run, and how they are encoded and organized in machine code. When we compile Rust or C code to binary, it compile down to a particular ISA. Different CPU implementations may use different micro-architectures, and may even include extra instructions and extensions on top of the baseline ISA, but the same binary will work on them regardless.
 
@@ -753,7 +754,11 @@ $ probe-rs download target/thumbv6m-none-eabi/release/embedded-rust-from-scratch
 
 And we can see that the LED turn ons and off every second!
 
-`probe-rs` also install the binary `cargo-flash`, which allows building and running our program by just running `cargo flash`.
+<video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
+  <source src="/assets/embedded-rust-from-scratch/simple_blink.mp4" type="video/mp4">
+</video>
+
+Also `probe-rs` install a `cargo-flash` binary, so it allows us to build and flash our program with the single command `cargo flash`.
 
 # Adding safe abstractions
 
@@ -1749,7 +1754,9 @@ We could have a higher-level pin configuration abstraction to avoid requiring ou
 
 If test our applicaation now, we can see the led blinking fast when we press the button!
 
-<TODO: IMAGE HERE>
+<video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
+  <source src="/assets/embedded-rust-from-scratch/bad_blink.mp4" type="video/mp4">
+</video>
 
 But notice one problem, we only read the button input before toggling the led, so if we press the button right after the leds toggle we need to wait at most 1 second for the application to detect the press. To avoid this, we need to configure pin interrupts.
 
@@ -2225,7 +2232,9 @@ extern "C" fn main() {
 
 Now the LED start blinking fast exactly when the button is pressed!
 
-<TODO: IMG_HERE>
+<video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
+  <source src="/assets/embedded-rust-from-scratch/good_blink.mp4" type="video/mp4">
+</video>
 
 # Critical Sections
 
@@ -2372,6 +2381,8 @@ extern "C" fn main() {
     // ...
 }
 ```
+
+If we compile and flash our application, the behaviour should be exactly the same, but now the code is safe and sound!
 
 # Conclusion
 
