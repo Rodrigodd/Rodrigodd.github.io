@@ -14,7 +14,6 @@ source: code/embedded-rust-from-scratch
 > - be more precise about unsafe vs unsound.
 > - LED turns on GND (fix code)
 > - Use the text "execution context" when talking about concurrent variable accesses.
-> - "Being a standard CMIS-DAP interface means that we can use any tool to flash our device": haha, no. Microcontrollers are very diverse and need specific implementations.
 
 I recently got a small arm based microcontroller from microchip, and I though that would be a good opportunity to learn the fundamentals, at a deeper level, of ARM based microcontrollers, and how to write Rust code (or any code even) for them.
 
@@ -713,20 +712,29 @@ Now we finally have a program worth to be flash onto our device!
 
 # Flashing our code
 
-Some microcontroller flash varies between devices. The microcontroller could have a boot ROM code that read flashing instructions from a serial interface or USB, or it may require flashing the device before being mounted on the board.
+The flashing method varies between devices. The microcontroller could have a boot ROM code that read flashing instructions from a serial interface or USB, or it may have dedicated pins for flashing, or it may read code directly from a external flash device.
 
-ARM based microcontrollers, like our PIC32CM, normally have dedicated pins that give access to its On-Chip Debugger (OCD), that allows to debug and flash the device. Our microcontroller use the Single Wire Debug (SWD) interface (a standard interface defined by ARM) that consists of two wires, SWD (data) and SWCLK (clock). To make use of it, it is require to connect those signals (plus GND, VCC and RESET) to a debugging probe device, that most of the time have a USB interface that can be connected to a PC.
+ARM based microcontrollers, like our PIC32CM, normally have dedicated pins that give access to its On-Chip Debugger (OCD), that allows to debug and flash the device. Our microcontroller use the Single Wire Debug (SWD) interface (a standard interface defined by ARM) that consists of two wires, SWD (data) and SWCLK (clock). To make use of it, it is require to connect those signals (plus GND, VCC and RESET) to a debugging probe device, like a J-Link.
 
-But fortunately many development kits, including mine, have a builtin debugging device that provides a USB interface to the microcontroller's debug interface. This debugging interface in question provides a CMSIS-DAP interface, which is a protocol standardized by ARM for communicating with the debug probe.
-
-Being a standard CMIS-DAP interface means that we can use any tool to flash our device, like the ones provided by Microchip itself, or open source tools like [OpenOCD] and [pyOCD]. Here we will use [probe-rs], which is a debugging toolkit develop by the embedded Rust community, which is more integrated with Rust (although it can also be used for C or any other language).
+Fortunately many development kits, including mine, includes a builtin debugging probe, that provides a USB interface to the microcontroller's debug interface. My board includes a Microchip Nano Debugger debugging probe, which provides a CMSIS-DAP interface. CMSIS is a set tools and standards defined by ARM to provide better support across all ARM devices. The CMSIS-DAP standard defines the communication interface with a debug probe, so any compatible programming tool should be able to communicate with any compatible debug probe. So there are many tools that would allow us to flash our device, like the ones provided by Microchip themselves, or open source tools like [OpenOCD], [pyOCD] and [probe-rs].
 
 [OpenOCD]: https://openocd.org/
 [pyOCD]: https://pyocd.io/
 [probe-rs]: https://probe.rs/
 
-After following the [installation methods][install-probe-rs] (had to install the source to get the fix for [#3857]) and [setup methods][setup-probe-res] (I had to add my device VID:PID to the provided udev rules), we can connect our device to the PC via USB, and check if it is recognized:
+Unfortunatelly, despite the debugging probe itself following a standardized protocol, each microcontroller have its own quirks around its debugging interface, so the tool used most of the times need to have custom support for a given microcontroller. From what I see, none of the open sources tools I mentioned above had builtin support for the PIC32CM PL10 family (it is a new family release this year, so I am not surprised).
 
+But fortunately, ARM also stabilshed the CMSIS-Pack specification, which is basically a zip file that distribuites documentation, debug sequences, flash algorithms, device headers, etc, which in theory should provided everything you need to use a microcontroller. [pyOCD can parse those packs to get support for a microcontroller][pyocd-pack], so a lot of times it does not require builtin support for it to work. This works for flashing my PIC32CM6408PL10048, but it does not work 100% (didn't test a lot, but debugging via gdb for example didn't work).
+
+[pyocd-pack]: https://pyocd.io/docs/target_support.html#cmsis-packs
+[microchip-pack]: https://packs.download.microchip.com/
+[keil-pack]: https://www.keil.arm.com/packs/pic32cm-pl_dfp-microchip/overview/
+
+I myself [added support for my microcontroller to probe-rs]. probe-rs is is a debugging toolkit develop by the embedded Rust community, with better integration with Rust and other tools in the Rust community, so I found appropriated to use it here.
+
+After following the [installation][install-probe-rs] (had to install the source to get the support I added) and [setup][setup-probe-res] instructions, we can connect our device to the PC via USB, and check that it is recognized:
+
+[probe-pr]: https://github.com/probe-rs/probe-rs/pull/4778
 [#3857]: https://github.com/probe-rs/probe-rs/issues/3857
 [install-probe-rs]: https://probe.rs/docs/getting-started/installation/
 [setup-probe-rs]: https://probe.rs/docs/getting-started/probe-setup/
@@ -745,19 +753,29 @@ For more detailed information about the target, run with the --verbose flag.
 And we can finally flash our program to our device!
 
 ```
-$ probe-rs download target/thumbv6m-none-eabi/release/embedded-rust-from-scratch
-     Finished in 0.62s
-      Erasing ✔ 100% [####################]      512 B @   1.31 KiB/s (took 0s)
-  Programming ✔ 100% [####################]      512 B @   3.57 KiB/s (took 0s)
+$ probe-rs download target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
+     Finished in 2.43s
+      Erasing ✔ 100% [####################]  10.00 KiB @   9.36 KiB/s (took 1s)
+  Programming ✔ 100% [####################]  10.00 KiB @   7.96 KiB/s (took 1s)
 ```
 
-And we can see that the LED turn ons and off every second!
+And then we can see that the LED turn ons and off every second!
 
 <video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
   <source src="/assets/embedded-rust-from-scratch/simple_blink.mp4" type="video/mp4">
 </video>
 
-Also `probe-rs` install a `cargo-flash` binary, so it allows us to build and flash our program with the single command `cargo flash`.
+Also, `probe-rs` install a `cargo-flash` binary, so it allows us to build and flash our program with a single command:
+
+```
+$ cargo flash
+   Compiling pic32cm6408l10-hal v0.1.0
+   Compiling embedded-rust-from-scratch v0.1.0
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.74s
+     Finished in 2.42s
+      Erasing ✔ 100% [####################]  10.00 KiB @   9.38 KiB/s (took 1s)
+  Programming ✔ 100% [####################]  10.00 KiB @   8.02 KiB/s (took 1s)
+```
 
 # Adding safe abstractions
 
