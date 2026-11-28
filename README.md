@@ -26,6 +26,13 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
   `[part 1](2022-10-16-bf_compiler-part1.md)`. Don't change the `date` or the
   file name of a published post: they define its URL and its id in the feed, and
   feed readers would show it as a new post.
+
+  Footnotes go in a list at the end of the post by default. With `footnotes:`
+  in the front matter they are rendered where their definition is written,
+  after the block before it: `inline` (an aside), `fold` (a `<details>`), or
+  `sidenote, inline` / `sidenote, fold` (in the right margin on wide screens,
+  falling back to the second option). Warnings point at footnotes that would
+  end up away from their reference; see `src/footnotes.rs`.
 - `code/`: reference code of posts, as git submodules (clone with
   `--recurse-submodules`, or run `git submodule update --init`). A post points
   to one with `source: code/<repo>` in its front matter, and a code block names

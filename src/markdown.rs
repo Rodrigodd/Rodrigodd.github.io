@@ -11,7 +11,9 @@ use comrak::options::Plugins;
 use comrak::{Arena, Options, format_html_with_plugins, parse_document};
 
 use crate::code_source::{self, Block, Origin, Repo};
+use crate::content::Footnotes;
 use crate::diagnostic::Diagnostic;
+use crate::footnotes;
 use crate::highlight::{escape_html, highlight};
 
 /// Resolves a link to another Markdown file (e.g. `2022-10-16-bf_compiler-part1.md`)
@@ -41,10 +43,13 @@ pub fn render(
     markdown: &str,
     resolve_link: LinkResolver,
     sources: &CodeSources,
+    footnotes: Footnotes,
 ) -> Result<Rendered> {
     let mut options = Options::default();
     options.extension.table = true;
     options.extension.footnotes = true;
+    // Keep footnote definitions where they are written (see `footnotes.rs`).
+    options.parse.leave_footnote_definitions = footnotes != Footnotes::Bottom;
     options.extension.strikethrough = true;
     // Give headings an id and an anchor link (styled in sass/main.scss).
     options.extension.header_id_prefix = Some(String::new());
@@ -80,6 +85,14 @@ pub fn render(
     for node in code_blocks {
         add_source_header(node, sources, &mut diagnostics);
     }
+
+    footnotes::place(
+        &arena,
+        root,
+        footnotes,
+        sources.origin.as_ref(),
+        &mut diagnostics,
+    );
 
     let excerpt = root
         .children()

@@ -161,3 +161,118 @@ h5 .anchor {
   content: "Footnotes:";
   margin-top: 3em;
 }
+
+// Footnotes rendered where they are written (`footnotes:` in the front matter
+// of a post, see src/footnotes.rs).
+$sidenote-width: 220px;
+$sidenote-gap: $spacing-unit;
+// Wide enough for the text column, the gap and the sidenotes, with the
+// wrapper padding on both sides.
+$on-sidenotes: 1100px;
+
+.footnote {
+  margin: 0 0 $spacing-unit / 2;
+  padding-left: $spacing-unit / 2;
+  border-left: 2px solid $border-color-01;
+  color: $brand-color-dark;
+  font-size: $small-font-size;
+
+  > summary {
+    cursor: pointer;
+    color: $brand-color;
+  }
+
+  // The number is in the left padding of the body, beside its first line.
+  .footnote-body {
+    position: relative;
+    padding-left: 1.5em;
+  }
+
+  .footnote-num {
+    position: absolute;
+    left: 0;
+    top: 0.6em;
+  }
+
+  p, ul, ol, pre {
+    margin-bottom: $spacing-unit / 4;
+  }
+
+  :last-child {
+    margin-bottom: 0;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .footnote {
+    color: $brand-color;
+  }
+}
+
+// The summary of a folded note already says its number.
+details.footnote {
+  .footnote-body {
+    padding-left: 0;
+  }
+
+  .footnote-num {
+    display: none;
+  }
+}
+
+// A block with sidenotes, which come before it. On narrow screens the notes
+// are put back after it, as `inline` or `fold` notes.
+.fn-group {
+  display: flex;
+  flex-direction: column;
+
+  > .footnote {
+    order: 1;
+  }
+}
+
+@media screen and (min-width: $on-sidenotes) {
+  // Shift the column to the left, leaving room for the notes on the right.
+  .page-content .wrapper:has(.sidenote) {
+    padding-right: $spacing-unit + $sidenote-gap + $sidenote-width;
+  }
+
+  // Not a flex container, nor a block formatting context, so the notes float
+  // beside the following blocks too, and push each other down.
+  .fn-group {
+    display: block;
+  }
+
+  .footnote.sidenote {
+    float: right;
+    clear: right;
+    width: $sidenote-width;
+    margin-right: -($sidenote-gap + $sidenote-width);
+    margin-bottom: $spacing-unit / 2;
+    padding-left: 0;
+    border-left: 0;
+
+    > summary {
+      display: none;
+    }
+
+    // Unfold the `<details>` of a `sidenote, fold` note.
+    &::details-content {
+      display: block;
+      content-visibility: visible;
+    }
+
+    .footnote-body {
+      padding-left: 1em;
+    }
+
+    .footnote-num {
+      display: block;
+      top: 0;
+    }
+
+    .footnote-num + * {
+      margin-top: 0;
+    }
+  }
+}

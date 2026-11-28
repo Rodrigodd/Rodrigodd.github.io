@@ -17,6 +17,42 @@ pub struct FrontMatter {
     /// A git repository with the reference code of a post, relative to the
     /// site root, that code blocks can link to (see `code_source.rs`).
     pub source: Option<PathBuf>,
+    /// Where footnotes are rendered (see [`Footnotes`]), e.g. `sidenote, fold`.
+    pub footnotes: Option<String>,
+}
+
+/// Where the footnotes of a post are rendered, chosen with the `footnotes` key
+/// of the front matter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Footnotes {
+    /// In a list at the end of the post (`bottom`, the default).
+    #[default]
+    Bottom,
+    /// In an aside right after the block it is written after (`inline`).
+    Inline,
+    /// Like `Inline`, but folded in a `<details>` (`fold`).
+    Fold,
+    /// In the right margin, beside the block it is written after, on screens
+    /// wide enough, and as the fallback otherwise (`sidenote, inline` or
+    /// `sidenote, fold`; `sidenote` alone falls back to `inline`).
+    Sidenote { fold: bool },
+}
+
+impl Footnotes {
+    pub fn parse(s: &str) -> Result<Footnotes> {
+        let modes: Vec<&str> = s.split(',').map(str::trim).collect();
+        Ok(match modes[..] {
+            ["bottom"] => Footnotes::Bottom,
+            ["inline"] => Footnotes::Inline,
+            ["fold"] => Footnotes::Fold,
+            ["sidenote"] | ["sidenote", "inline"] => Footnotes::Sidenote { fold: false },
+            ["sidenote", "fold"] => Footnotes::Sidenote { fold: true },
+            _ => bail!(
+                "invalid `footnotes: {s}`, expected one of `bottom`, `inline`, `fold`, \
+                 `sidenote`, `sidenote, inline` or `sidenote, fold`"
+            ),
+        })
+    }
 }
 
 pub struct Post {
@@ -29,6 +65,7 @@ pub struct Post {
     pub url: String,
     pub markdown: String,
     pub source_repo: Option<PathBuf>,
+    pub footnotes: Footnotes,
     pub path: PathBuf,
     /// The whole file, front matter included.
     pub text: Arc<str>,
@@ -108,6 +145,7 @@ fn load_post(path: &Path) -> Result<Post> {
     // Like Jekyll's default permalink `/:year/:month/:day/:title.html`, which
     // uses the date from the front matter, not from the file name.
     let url = format!("/{}/{}.html", date.format("%Y/%m/%d"), slug);
+    let footnotes = fm.footnotes.as_deref().map(Footnotes::parse).transpose()?;
     let body_offset = body.as_ptr() as usize - text.as_ptr() as usize;
     Ok(Post {
         name,
@@ -117,6 +155,7 @@ fn load_post(path: &Path) -> Result<Post> {
         url,
         markdown: body.to_string(),
         source_repo: fm.source,
+        footnotes: footnotes.unwrap_or_default(),
         path: path.to_path_buf(),
         body_offset,
         text: text.into(),

@@ -10,7 +10,7 @@ use walkdir::WalkDir;
 
 use crate::code_source::{Origin, Repo};
 use crate::config::Config;
-use crate::content::{self, Post};
+use crate::content::{self, Footnotes, Post};
 use crate::diagnostic::Diagnostic;
 use crate::highlight::{self, escape_html};
 use crate::markdown::CodeSources;
@@ -230,7 +230,7 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
                     body_offset: post.body_offset,
                 }),
             };
-            let r = markdown::render(&post.markdown, &resolve_link, &sources)
+            let r = markdown::render(&post.markdown, &resolve_link, &sources, post.footnotes)
                 .with_context(|| format!("rendering post {}", post.name))?;
             diagnostics.extend(r.diagnostics);
             Ok(RenderedPost {
@@ -307,7 +307,12 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
 
     for page in &pages {
         let content = if page.is_markdown {
-            let r = markdown::render(&page.body, &resolve_link, &CodeSources::default())?;
+            let r = markdown::render(
+                &page.body,
+                &resolve_link,
+                &CodeSources::default(),
+                Footnotes::Bottom,
+            )?;
             diagnostics.extend(r.diagnostics);
             r.html
         } else {

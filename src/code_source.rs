@@ -127,7 +127,7 @@ pub struct Origin<'a> {
 
 impl Origin<'_> {
     /// The byte range of the 1-based `line` of the body.
-    fn line_range(&self, line: usize) -> Range<usize> {
+    pub fn line_range(&self, line: usize) -> Range<usize> {
         let body = &self.text[self.body_offset..];
         let mut start = 0;
         for _ in 1..line {
@@ -142,7 +142,7 @@ impl Origin<'_> {
 
     /// The byte range of `needle` in the 1-based `line` of the body, or of the
     /// whole line if it isn't there.
-    fn span(&self, line: usize, needle: &str) -> Range<usize> {
+    pub fn span(&self, line: usize, needle: &str) -> Range<usize> {
         let range = self.line_range(line);
         match self.text[range.clone()].find(needle) {
             Some(i) if !needle.is_empty() => range.start + i..range.start + i + needle.len(),
@@ -150,7 +150,7 @@ impl Origin<'_> {
         }
     }
 
-    fn warn(&self, title: &str, annotations: Vec<(Range<usize>, String)>) -> Diagnostic {
+    pub fn warn(&self, title: &str, annotations: Vec<(Range<usize>, String)>) -> Diagnostic {
         Diagnostic {
             title: title.to_string(),
             path: self.path.to_path_buf(),

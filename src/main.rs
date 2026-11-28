@@ -4,6 +4,7 @@ mod config;
 mod content;
 mod diagnostic;
 mod feed;
+mod footnotes;
 mod highlight;
 mod markdown;
 mod reading_time;
