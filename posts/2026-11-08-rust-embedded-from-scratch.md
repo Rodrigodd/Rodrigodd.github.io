@@ -3,35 +3,34 @@ layout: post
 title:  "Embedded Rust from Scratch"
 date:   2026-11-08 14:00:00 -0300
 source: code/embedded-rust-from-scratch
+footnotes: sidenote, fold
 ---
 
-> [!TODO]
-> - read ld documentation.
-> - check if I didn't explain that the section addresses are only used by the programing tool.
-> - render footnotes bleow the current paragraph, and add a lot more of them.
-> - add PIC32CM PL10 pinout image somewhere.
-> - replace _start by Reset? Be more precise when building the vector table.
+<!-- [!TODO] -->
+<!-- - check if I didn't explain that the section addresses are only used by the programing tool. -->
 
-I recently got a small arm based microcontroller from microchip, and I though that would be a good opportunity to learn the fundamentals, at a deeper level, of ARM based microcontrollers, and how to write Rust code (or any code even) for them.
+I recently got a small arm based microcontroller, and I though that would be a good opportunity to learn the fundamentals of ARM based microcontrollers at a deeper level, and also how to write Rust code (or any code even) for them.
 
-In this post I will go over how to compile Rust code to a ARM based microcontroller, without any third-party solution, and then flash it to a device. I will try to not assume any knowledge of microcontrollers or Rust from the reader.
+In this post, I will go over on how to create a Rust application for a microcontroller without relying on any third-party solution, and then flashing it onto a device. Throughout the post, I will try to avoid assuming any prior knowledge of microcontrollers or Rust on the reader's part (thought I will not teach you Rust).
 
-# Know your target
+# Knowing your target
 
-First thing, we need to know what kind of hardware we are targeting. In my case, I have a [PIC32CM PL10 evaluation kit][devkit], which includes a [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), a LED, a button and a capacitive touch button.
+First thing, we need to know what kind of hardware we are targeting. In my case, I have a [PIC32CM PL10 Curiosity Nano Evaluation Kit][devkit], which includes a [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), a LED, a button and a capacitive touch button.
 
 [devkit]: https://www.microchip.com/en-us/development-tool/ev10p22a
 [PIC32CM6408PL10048]: https://www.microchip.com/en-us/product/pic32cm6408pl10048
 
 ![](/assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp)
 
-The microcontroller is what we are most interested. The first we need to know about it is its Instruction Set Architecture (ISA). The ISA defines what instructions the microcontroller CPU is capable to run, and how they are encoded and organized in machine code. When we compile Rust or C code to binary, it compile down to a particular ISA. Different CPU implementations may use different micro-architectures, and may even include extra instructions and extensions on top of the baseline ISA, but the same binary will work on them regardless.
+The microcontroller is what we are most interested. The first we need to know about it is its Instruction Set Architecture (ISA). The ISA defines what instructions the microcontroller CPU is capable to run, and how they are encoded and organized in machine code.
 
-Most desktop and server computers today uses a x86-64 ISA, more specifically some extension of the baseline x86-64 ISA. Our microcontroller is ARM based, and includes the CPU core implementation *ARM Cortex-M0+*, which uses the ARMv6-M Thumb instruction set.
+When we compile Rust or C code to binary, it compile down to a particular ISA. Different CPU implementations may use different micro-architectures, and may even include extra instructions and extensions on top of the baseline ISA, but the same binary will work on them regardless.
 
-Besides the ISA, the core implementation also specifies some memory mapped core peripherals (like a interrupt controller, and a timer), and the overall microcontroller specifies some other peripherals (GPIO controllers, more timers, serial interfaces, etc.).
+Most desktop and server computers today uses a x86-64 ISA, or, more specifically, some extension of the baseline. Our microcontroller is ARM based: it includes the CPU core implementation *ARM Cortex-M0+*, which uses the ARMv6-M instruction set architecture.
 
-# Compiling code to ARMv6-M Thumb
+Besides the ISA, this core implementation also specifies some memory mapped core peripherals (like a interrupt controller, and a timer), and the microcontroller overall specifies many other peripherals (GPIO controllers, more timers, serial interfaces, etc.).
+
+# Compiling code to ARMv6-M
 
 By default the compiler builds to the same ISA as the platform it is currently running. To tell the compiler to build to another ISA we need to pass a **target triple** to it. The target triple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.), so Windows and GNU/Linux may run on the same processor, but are identified by different target triples.
 
@@ -166,7 +165,7 @@ We add a `.cargo/config.toml` file, specifying the `build.target` option:
 target = "thumbv6m-none-eabi"
 ```
 
-Now, to tell the linker[^linker] where the code, static data and runtime data should be stored and mapped, we need to create a linker script.
+Now, to tell the linker where the code, static data and runtime data should be stored and mapped, we need to create a linker script.
 
 `rustc` first compile the code to **object files** with relocatable code, which means all addresses the instructions refer are just dummy addresses, and later it invokes a linker program (for this target, it is [`lld`] by default) to combine them in a single executable file, where all the code is put in different parts of memory, and all instructions addresses are then resolved.
 
@@ -271,11 +270,11 @@ There are many sections, but most of them just store metadata or debug informati
 
 There is `.text`, which store the actual machine code of the program. From the symbol table we can see that the symbol `_start` is address `0x00020115`, which is located inside the the `.text` section, that starts at address `0x00020114`[^address].
 
+[^address]: The addresses of `_start` and `.text` only differ by one because the least significant bit of a function pointer is set to `1` to indicate it is a Thumb state function pointer. ARMv6-M only suppports Thumb, but some ARM architecture support both Thumb state and ARM state instructions.
+
 The `.rodata` section store read-only data. In our case it size `0x10` which exactly correpond to our 16 characters string. The `.data` section store modifiable data, which in our case are the pointer and length of our string. The `.bss` section indicates modifiable data that is zero initalized. This section is not actually store as zeros in the ELF file (indicated by the section type `NOBITS`), it instead indicates to the operating system or the runtime to allocated zeroed memory.
 
 There is also the `.ARM.exidx`, which stores unwind information, used for unwind stack frames during the execution of a `panic!`, for example. Rust doesn't support unwind on this target by default, so we will not use this section.
-
-[^address]: The addresses of `_start` and `.text` only differ by one because the least significant bit of a function pointer is set to `1` to indicate it is a Thumb state function pointer. ARMv6-M only suppports Thumb, but some ARM architecture support both Thumb state and ARM state instructions.
 
 After the sections there is a list of program headers, which describes how the section should actually be loaded in memory by the operation system, or in the case of embedded, how the programming tool load the sections into flash.
 
