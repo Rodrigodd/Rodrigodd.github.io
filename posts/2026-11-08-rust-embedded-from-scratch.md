@@ -11,7 +11,6 @@ source: code/embedded-rust-from-scratch
 > - render footnotes bleow the current paragraph, and add a lot more of them.
 > - add PIC32CM PL10 pinout image somewhere.
 > - replace _start by Reset? Be more precise when building the vector table.
-> - be more precise about unsafe vs unsound.
 
 I recently got a small arm based microcontroller from microchip, and I though that would be a good opportunity to learn the fundamentals, at a deeper level, of ARM based microcontrollers, and how to write Rust code (or any code even) for them.
 
@@ -661,7 +660,7 @@ extern "C" fn main() {
 
 We create pointers to each register by casting its literal address to a raw pointer, and store then in `const`s. We then use `write_volatile` to set bit 2 of `DIR01` as 1, and the corresponding bit of `OUT01` as 0. That should make the LED turn on. We need to use `write_volatile` here because those writes generates side-effects in the hardware, otherwise the compiler assumes writes have no side-effect and may optimize them away.
 
-Also note that we are using raw pointers, which have no guarantee of validity, so writing to them is unsafe in Rust, so we need to wrap then in a unsafe block (after manually verifying that the operation is actually correct) for the operation to be allowed.
+Also note that we are using raw pointers, which have no guarantee of validity, so writing to them is a unsafe operation in Rust, so we need to wrap then in a unsafe block and manually verify that the operation is actually correct (or in other words *sound*).
 
 In Rust the use of `unsafe` code code is strongly discouraged unless absolutely necessary. So requiring it every time we need to change a PIN output level would be very bad. We will later explore how we can encapsulate that unsafety away behind a safe abstraction we can reuse.
 
@@ -777,12 +776,13 @@ $ cargo flash
 
 # Adding safe abstractions
 
-As I mentioned earlier, we are using `unsafe` code to access the registers of the PORT peripheral. In Rust, a operator is considered `unsafe` if it have any preconditions that, when invalidate, make it invalidate memory safety, or in general causes any form of *[undefined behavior][ub]*. For example, dereferencing a raw pointer has the precondition that the [pointer is valid].
+As I mentioned earlier, we are using `unsafe` operations to access the registers of the PORT peripheral. In Rust, a operator is considered `unsafe` if it have any preconditions that, when invalidate, may invalidate [memory safety], or in general causes any form of *[undefined behavior][ub]*. For example, dereferencing a raw pointer has the precondition that the [pointer is valid].
 
+[memory safety]: https://doc.rust-lang.org/nomicon/meet-safe-and-unsafe.html
 [ub]: https://en.wikipedia.org/wiki/Undefined_behavior
 [pointer is valid]: https://doc.rust-lang.org/std/ptr/index.html#safety
 
-To make things more safe we can wrap the unsafe operations in a function. The function may then internally ensure that the preconditions of the unsafe operations are upheld, and be considered safe. But if the function don't ensure all preconditions, the function is considered unsafe, and should be marked as such, hopefully accompanied with documentation.
+To make things safer we can wrap the unsafe operations in a function. The function may then use extra checks or the type system to ensure that the preconditions of the unsafe operations are upheld, and be considered safe. But if the function don't ensure all preconditions, the function is considered unsafe, and should be marked as such, hopefully accompanied with documentation on what must upheld to safely call it.
 
 For our application we could create, for example, a function for turning our led on:
 
@@ -826,7 +826,7 @@ extern "C" fn main() {
 }
 ```
 
-Notice that this function is not safe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (here would be a interrupt), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
+Notice that this function is still not safe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (here would be a interrupt), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
 
 [^maybe-safe]: This function is not *necessarily* unsafe, this code is specific for our microcontroller, and there the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per see (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the race would be considered unsound.
 
@@ -896,7 +896,7 @@ fn set_led0(_port: &mut PORT, on: bool) {
 
 The `PORT` type is design is such a way that only a single instance of it exists at a time. This property should be guaranteed by whoever calls `PORT::steal()`, so this function is unsafe.
 
-Then later `set_led0` receives a `&mut PORT`. In Rust `&mut` means *exclusive reference*, that means that Rust guarantees, in its language semantics, that `set_le0` is the only piece of code that have a reference to the single instance `PORT`, hence it is totally safe to access `DIR01` and `OUT01`, as any other code piece of code (like a interrupt handler) could not be holding a reference to it and have the right to access `DIR01` and `OUT01`.
+Then later `set_led0` receives a `&mut PORT`. In Rust, `&mut PORT` means *exclusive reference* to `PORT`, that means that Rust guarantees, in its language semantics, that `set_led0` is the only piece of code that have a active reference to the single instance of `PORT`, hence it is totally safe to access `DIR01` and `OUT01`, as any other code piece of code (like a interrupt handler) is not holding a reference to `PORT` and therefore cannot access `DIR01` and `OUT01`.
 
 Main becomes then:
 
@@ -1077,7 +1077,11 @@ impl PORTGroup<'_> {
 }
 ```
 
-We could expose a lot more features of the PORT peripheral, but the code above is already enough for our uses. Finally our application function became as simple as:
+We could expose a lot more features of the PORT peripheral, but the code above is already enough for our uses.
+
+Note that we marked `PORT` with `pub` but not `PORTRegisterBlock` and the method `PORT::ptr()`. That means that only `PORT` and its public method are visible outside the module, so the rest of the application code cannot accidentally circunvent the safety abstraction we built.
+
+Finally our application function became as simple as:
 
 ```rust source="src/main.rs@567258a"
 const LED0: PortPin = PortPin::PB02;
@@ -1090,13 +1094,13 @@ fn set_led0(port: &mut PORT, on: bool) {
 }
 ```
 
-Now our main application code has zero unsafety! I mean, besides the `unsafe { PORT::steal() }`. We could make a safe wrapper around `steal()` by adding a runtime check but doing that safely requires establishing a critical section, we will see more of that a little later.
+Now our main application code has zero unsafety! I mean, besides the `unsafe { PORT::steal() }`. We could make a safe wrapper around `steal()` by adding a runtime check but doing that safely requires establishing a critical section, which we will see at the last section of this post.
 
 # A HAL crate
 
-In order to have a better separation on what is *hardware abstraction code* and what is *application code*, we can move our hardware abstraction code to another library crate (a crate is, basically, a Rust library[^crate]).
+In order to have a better separation on what is *hardware abstraction code* and what is *application code*, we can move our hardware abstraction code to another crate (a crate is, basically, a Rust library[^crate]).
 
-[^crate]: To be pedantic, a Rust crate is a unit of compilation of the Rust language. It can either be a library crate or a binary crate. A `Cargo.toml` manifest defines a Rust package, which can contain at most one library crate, and any number of binaries crates. A Cargo dependency is another package that contains a library crate, which your code later links against.
+[^crate]: To be pedantic, a Rust crate is a unit of compilation of the Rust language. It can either be a library crate or a binary crate. A `Cargo.toml` manifest defines a Rust package, which can contain at most one library crate, and any number of binaries crates. A Cargo dependency is another package that contains a library crate, which your code link against.
 
 We can first define edit our root `Cargo.toml` to define a workspace:
 
@@ -1265,7 +1269,7 @@ Now any hardware abstraction we add in the future goes to the `pic32cm6408pl10-h
 
 # Timer and Interrupts
 
-Okay, we now have a somewhat safe application code for our microcontroller. Next to fix will be the `delay_1s` function. Currently it just busy loops decrementing a pointer. A more efficient way of doing this is by using a timer peripheral. Using one avoid to keeping our CPU busy during the delay, making it either halt and save power, or do some other work concurrently with the timer.
+Okay, we now have a somewhat safe application code for our microcontroller. Next, lets improve our `delay_1s` function. Currently it just busy loops decrementing a pointer. A more efficient way of doing this is by using a timer peripheral. Using one avoid to keeping our CPU busy during the delay, which allows it to instead halt and save power, or do some other work concurrently with the timer.
 
 In this microcontroller we have a couple of timer peripherals to choose from:
 - the ARMv6-M core peripheral SysTick,
@@ -2257,9 +2261,9 @@ Now the LED start blinking fast exactly when the button is pressed!
 
 # Critical Sections
 
-One problem thought, we needed access to a `&mut EIC` from the interrupt handler, but it is only available in `main`. I just hackly call `EIC::steal()` again in the interrupt handler, but we should not do this, as it violates the safety invariant that the type provides. Doing that undermines the safety guarantees provided by the HAL crate and the Rust language.
+One problem thought, we needed access to a `&mut EIC` from the interrupt handler, but it is only available in `main`. I just hackly call `EIC::steal()` again in the interrupt handler, but that is unsound, as it violates the safety invariant that the type provides. Even if it does not cause any visible problem in this case, doing so undermines the safety guarantees provided by the HAL crate and the Rust language.
 
-To fix that, we could either make the methods in `EIC` guarantee internal synchronization, so we can freely share it and even make multiple instances of it, or we can externally guarantee exclusive access to `EIC` when accessing it. We will do the second one, as it more easily translated to any other type we may need to share with a interrupt handler, and may be internally require for internal synchronization anyway.
+To properly handle that, we could either make the methods in `EIC` guarantee internal synchronization, so we can freely share it and even make multiple instances of it, or we can externally guarantee exclusive access to `EIC` when accessing it. We will do the second one, as it more easily translated to any other type we may need to share with a interrupt handler, and may be internally require for internal synchronization anyway.
 
 To guarantee exclusive access on our microcontroller, we just need to disable all interrupts. That way we can be sure that no interrupt will happen while accessing `EIC`. After we finish accessing the type, we can enable the interrupts back. This section of code that acquires exclusive access to a resource is called a *critical section*.
 
@@ -2267,7 +2271,7 @@ One think worth knowing about arm processors, is that interrupt or exception may
 
 To disable interrupts we set the special register PRIMASK to 1. This increases the priority level 0. Note that this means that the NMI and HardFault exception are still active, so those exception handles can not use this mechanism to acquire exclusive access to the resource.
 
-To make things safe, we will encapsulate this mechanism inside a `critical_section` function, that runs a give closure inside the critical section, a `CriticalSection` token that is available to the closure, and a `Mutex` type that gives access to its content when a exclusive reference to the `CriticalSection` token is provided.
+To make things safer, we will encapsulate this mechanism inside a `critical_section` function that disables the interrupts, runs the given closure then enable the interrupts again before returning. I also created a `CriticalSection` token, that is only available inside the `critical_section`, and a `Mutex` type that only gives access to its content when a exclusive reference to the `CriticalSection` token is provided.
 
 The abstraction becomes like this:
 
@@ -2407,13 +2411,13 @@ If we compile and flash our application, the behaviour should be exactly the sam
 
 We could explore much more features of embedded development in Rust, like serial communication, Direct Memory Access (DMA), using procedural macros for safer abstraction, async Rust, etc. But this post is already pretty big, and I think we already explore the fundamental basics.
 
-One thing that I should make clear is that you of course don't need to write everything from scratch as show above, when doing embedded development with Rust. For start you can use the crate [cortex-m-rt] for initializing any Cortex M microcontroller, and similiar crates to get safe wrappers for the core peripherals. It also provide procedural macros that provides much safer abstraction for main and interrut handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
+One thing that I should make clear is that you of course don't need to write everything from scratch as show above, when doing embedded development with Rust. For start you can use the crate [cortex-m-rt] for initializing any Cortex M microcontroller, and similiar crates to get safe wrappers for the core peripherals. It also provide procedural macros that provides much safer abstraction for the `main` function and interrut handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
 
-Even if no HAL crate is available, like it was the case for my PIC32CM6408PL10064, you can at lest automatically generate a peripheral access crate (PAC) using [svd2rust], which generate code to access all peripheral registers, instead of mannually copying them from the datasheet, as long as the vendor provide a CMSIS-pack for the microcontroller. It is not same was a proper HAL, but already gives a good head start.
+Even if no HAL crate is available, like it was the case for my PIC32CM6408PL10064, you can at lest automatically generate a peripheral access crate (PAC) using [svd2rust], which generate code to access all peripheral registers, instead of mannually copying them from the datasheet, as long as the vendor provide a CMSIS-Pack for the microcontroller. It is not same was a proper HAL, but already gives a good head start.
 
-If you want to know more about writing Rust for microcontrollers, I highly recommend the [The embedded Rust book][embeded-book], and also the [Embedonomicon] if want to know at the same level of detail that I cover above.
+If you want to know more about writing Rust for microcontrollers, I highly recommend the [The embedded Rust book][embeded-book], and also the [Embedonomicon] if want to learn it around the same level of detail that I cover above.
 
-My final goal here was to actually make a async executor, like [embassy], to explore a little the strength of async Rust for embedded development. But this post is already big enough, so I may explore that in another post.
+My final goal here was to actually make a little async executor, like [embassy], to better explore the strength of async Rust for embedded development. But this post is already big enough, so I may explore that in another post.
 
 [embedded-book]: https://docs.rust-embedded.org/book/
 [Embedonomicon]: https://docs.rust-embedded.org/embedonomicon/
