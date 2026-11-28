@@ -3,7 +3,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -19,22 +19,24 @@ const WATCHED: &[&str] = &["posts", "pages", "templates", "sass", "static", "sit
 
 /// Listens on a WebSocket and reloads the page when the site is rebuilt.
 ///
-/// The server sends the site version on connect and after each rebuild. If the
-/// connection is lost (e.g. the server restarted), the script keeps trying to
-/// reconnect, and reloads the page once it succeeds.
+/// `{version}` is replaced by the version of the build the page is part of. The
+/// server sends its current version on connect and after each rebuild, and the
+/// page reloads when it differs, so a rebuild that finishes before the
+/// connection is made is not missed. If the connection is lost (e.g. the server
+/// restarted), the script keeps trying to reconnect, and reloads the page once
+/// it succeeds.
 const RELOAD_SCRIPT: &str = r#"<script>
 // Connect only after the page has loaded, to not delay its load event.
 window.addEventListener("load", () => {
-  let version = null;
+  const version = "{version}";
   let lost = false;
   const connect = () => {
     const ws = new WebSocket(`ws://${location.host}/__reload`);
     ws.onmessage = (e) => {
-      if (lost || (version !== null && e.data !== version)) location.reload();
-      version = e.data;
+      if (lost || e.data !== version) location.reload();
     };
     ws.onclose = () => {
-      lost = version !== null;
+      lost = true;
       setTimeout(connect, 1000);
     };
   };
@@ -42,7 +44,12 @@ window.addEventListener("load", () => {
 });
 </script>"#;
 
-/// The number of times the site was rebuilt, and a way to wait for the next one.
+fn reload_script(version: u64) -> String {
+    RELOAD_SCRIPT.replace("{version}", &version.to_string())
+}
+
+/// The number of times the site was successfully built, and a way to wait for
+/// the next one.
 #[derive(Default)]
 struct Version {
     value: Mutex<u64>,
@@ -54,8 +61,8 @@ impl Version {
         *self.value.lock().unwrap()
     }
 
-    fn increment(&self) {
-        *self.value.lock().unwrap() += 1;
+    fn set(&self, value: u64) {
+        *self.value.lock().unwrap() = value;
         self.changed.notify_all();
     }
 
@@ -66,26 +73,54 @@ impl Version {
     }
 }
 
-fn rebuild(root: &Path, out: &Path, format: MessageFormat, version: &Version) {
+/// State shared between the rebuild thread and the request handlers.
+struct Site {
+    out: PathBuf,
+    version: Version,
+    /// Held for writing while `out` is being replaced by a new build, so that
+    /// no request sees a partially written site.
+    swap: RwLock<()>,
+}
+
+/// Build the site into a temporary directory and, if it succeeds, replace
+/// `out` with it and bump the version, which reloads open pages. On failure the
+/// previous build keeps being served.
+fn rebuild(root: &Path, site: &Site, format: MessageFormat) {
+    let now = || chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    let mut tmp = site.out.clone().into_os_string();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+
+    let next = site.version.get() + 1;
+    let script = reload_script(next);
     let options = BuildOptions {
         root,
-        out,
-        dev_script: Some(RELOAD_SCRIPT),
+        out: &tmp,
+        dev_script: Some(&script),
     };
-    match build::build(&options) {
+    let output = build::build(&options).and_then(|output| {
+        let _guard = site.swap.write().unwrap();
+        if site.out.exists() {
+            std::fs::remove_dir_all(&site.out)?;
+        }
+        std::fs::rename(&tmp, &site.out)?;
+        Ok(output)
+    });
+    match output {
         Ok(output) => {
             for d in &output.diagnostics {
                 d.emit(format);
             }
+            let time = now();
             match output.diagnostics.len() {
-                0 => println!("site rebuilt"),
-                1 => println!("site rebuilt (1 warning)"),
-                n => println!("site rebuilt ({n} warnings)"),
+                0 => println!("[{time}] site rebuilt"),
+                1 => println!("[{time}] site rebuilt (1 warning)"),
+                n => println!("[{time}] site rebuilt ({n} warnings)"),
             }
+            site.version.set(next);
         }
-        Err(e) => eprintln!("build failed: {e:?}"),
+        Err(e) => eprintln!("[{}] build failed: {e:?}", now()),
     }
-    version.increment();
 }
 
 /// Serve the site on each of the `addrs`, printing build warnings in `format`.
@@ -104,8 +139,12 @@ pub fn serve(
             Server::http(addr).map_err(|e| anyhow::anyhow!("binding {addr}: {e}"))
         })
         .collect::<Result<Vec<_>>>()?;
-    let version = Arc::new(Version::default());
-    rebuild(root, out, format, &version);
+    let site = Arc::new(Site {
+        out: out.to_path_buf(),
+        version: Version::default(),
+        swap: RwLock::new(()),
+    });
+    rebuild(root, &site, format);
 
     let (tx, rx) = std::sync::mpsc::channel();
     let mut watcher = notify::recommended_watcher(tx)?;
@@ -116,7 +155,7 @@ pub fn serve(
         }
     }
     {
-        let (root, out, version) = (root.to_path_buf(), out.to_path_buf(), version.clone());
+        let (root, site) = (root.to_path_buf(), site.clone());
         std::thread::spawn(move || {
             // Opening or reading a file is not a change.
             let is_change =
@@ -127,7 +166,7 @@ pub fn serve(
                 }
                 // Wait for a burst of events (e.g. an editor saving) to end.
                 while rx.recv_timeout(Duration::from_millis(100)).is_ok() {}
-                rebuild(&root, &out, format, &version);
+                rebuild(&root, &site, format);
             }
         });
     }
@@ -137,13 +176,13 @@ pub fn serve(
     }
     std::thread::scope(|scope| {
         for server in &servers {
-            scope.spawn(|| handle_requests(server, out, &version));
+            scope.spawn(|| handle_requests(server, &site));
         }
     });
     Ok(())
 }
 
-fn handle_requests(server: &Server, out: &Path, version: &Arc<Version>) {
+fn handle_requests(server: &Server, site: &Arc<Site>) {
     for request in server.incoming_requests() {
         let url = request
             .url()
@@ -152,13 +191,17 @@ fn handle_requests(server: &Server, out: &Path, version: &Arc<Version>) {
             .unwrap_or("/")
             .to_string();
         if url == "/__reload" {
-            let version = version.clone();
-            std::thread::spawn(move || notify_reloads(request, &version));
+            let site = site.clone();
+            std::thread::spawn(move || notify_reloads(request, &site.version));
             continue;
         }
-        let response = match resolve(out, &url) {
-            Some(path) => file_response(&path, 200),
-            None => file_response(&out.join("404.html"), 404),
+        let response = {
+            let _guard = site.swap.read().unwrap();
+            let out = &site.out;
+            resolve(out, &url)
+                .and_then(|path| file_response(&path, 200))
+                .or_else(|| file_response(&out.join("404.html"), 404))
+                .unwrap_or_else(|| not_found(site.version.get()))
         };
         let _ = request.respond(response);
     }
@@ -223,12 +266,18 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn file_response(path: &Path, status: u16) -> tiny_http::ResponseBox {
-    let Ok(data) = std::fs::read(path) else {
-        return Response::from_string("not found")
-            .with_status_code(404)
-            .boxed();
-    };
+/// A bare 404 page, used when the site has no 404.html (e.g. its first build
+/// failed). It includes the reload script, so it reloads once the site builds.
+fn not_found(version: u64) -> tiny_http::ResponseBox {
+    let html = format!("<!DOCTYPE html><p>not found</p>{}", reload_script(version));
+    Response::from_string(html)
+        .with_status_code(404)
+        .with_header(Header::from_bytes("Content-Type", "text/html; charset=utf-8").unwrap())
+        .boxed()
+}
+
+fn file_response(path: &Path, status: u16) -> Option<tiny_http::ResponseBox> {
+    let data = std::fs::read(path).ok()?;
     let content_type = match path.extension().and_then(|e| e.to_str()) {
         Some("html") => "text/html; charset=utf-8",
         Some("css") => "text/css",
@@ -240,8 +289,10 @@ fn file_response(path: &Path, status: u16) -> tiny_http::ResponseBox {
         Some("ico") => "image/x-icon",
         _ => "application/octet-stream",
     };
-    Response::from_data(data)
-        .with_status_code(status)
-        .with_header(Header::from_bytes("Content-Type", content_type).unwrap())
-        .boxed()
+    Some(
+        Response::from_data(data)
+            .with_status_code(status)
+            .with_header(Header::from_bytes("Content-Type", content_type).unwrap())
+            .boxed(),
+    )
 }
