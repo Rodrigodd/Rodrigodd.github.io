@@ -38,7 +38,7 @@ In the case of ARMv6-M Thumb and the Rust compiler, we will use the target tripl
 
 Let's start by setting up a minimal cargo project:
 
-```shell
+```console
 $ cargo init --bin ./embedded-rust-from-scratch
 ```
 
@@ -77,7 +77,7 @@ cargo build --target thumbv6m-none-eabi
 
 This will generate a ELF file in `target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch`! We can use `readelf` and `objdump` to inspect that the file was correctly generated to our target:
 
-```
+```console
 $ readelf -hA target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 ELF Header:
   Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
@@ -133,7 +133,7 @@ cargo install cargo-binutils
 
 Then we can, for example, check the instruction for our `_start` function:
 
-```
+```console
 $ cargo objdump --target thumbv6m-none-eabi -- --disassemble=_start
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.01s
 
@@ -204,7 +204,7 @@ Here I just added a static mutable buffer, made entire of zeros, and a static mu
 
 We can then compile our new executable, and use `readelf -Sll` (`S` to show section, `l` for program headers/segments and `s` for symbols) to see how the linker have currently lay out the sections:
 
-```shell
+```console
 $ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 There are 18 section headers, starting at offset 0xe94:
 
@@ -364,7 +364,7 @@ Running `cargo clean && cargo build`[^cargo-clean] and then inspecting the gener
 
 [^cargo-clean]: `cargo` does not detect changes to the linker script itself, so run `cargo clean` to make sure.
 
-```
+```console
 $ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 There are 18 section headers, starting at offset 0x20efc:
 
@@ -473,7 +473,7 @@ SECTIONS {
 
 If we rebuild the ELF file and inspect it with `readelf`:
 
-```
+```console
 $ readelf -Ss -x .vector_table target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 There are 18 section headers, starting at offset 0x10e2c:
 
@@ -737,7 +737,7 @@ After following the [installation][install-probe-rs] (had to install the source 
 [add-device-probe-rs]: https://probe.rs/docs/knowledge-base/cmsis-packs/
 
 
-``` 
+```console
 $ probe-rs list
 The following debug probes were found:
 [0]: nEDBG CMSIS-DAP -- 03eb:2175-0:MC020148902AUR006904 (CMSIS-DAP)
@@ -748,7 +748,7 @@ For more detailed information about the target, run with the --verbose flag.
 
 And we can finally flash our program to our device, and see the LED blinking!
 
-```
+```console
 $ probe-rs download target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
      Finished in 2.43s
       Erasing ✔ 100% [####################]  10.00 KiB @   9.36 KiB/s (took 1s)
@@ -763,7 +763,7 @@ And then we can see that the LED turn ons and off every second!
 
 Also, `probe-rs` install a `cargo-flash` binary, so it allows us to build and flash our program with a single command:
 
-```
+```console
 $ cargo flash
    Compiling pic32cm6408l10-hal v0.1.0
    Compiling embedded-rust-from-scratch v0.1.0
@@ -1116,7 +1116,7 @@ edition = "2024"
 
 We can then create our new crate, and add it as a dependency of the root crate:
 
-```sh
+```console
 $ cargo new pic32cm6408l10-hal --lib
     Creating library `pic32cm6408l10-hal` package
       Adding `pic32cm6408l10-hal` as member of workspace at `/home/rodrigodd/Projects/embedded-rust-from-scratch`

@@ -3,11 +3,13 @@
 //! Languages are enabled by the `lang-*` features of arborium in Cargo.toml.
 //! Languages that arborium doesn't ship may have a vendored tree-sitter grammar
 //! in `grammars/` (registered here, like `linkerscript.rs`), or a hand-written
-//! highlighter in `fallback.rs`; code in other languages is rendered as plain
-//! text.
+//! highlighter in `fallback.rs` (like `console.rs`, for terminal sessions);
+//! code in other languages is rendered as plain text.
 
+mod console;
 mod fallback;
 mod linkerscript;
+mod tokens;
 
 use std::sync::{Arc, LazyLock, Mutex};
 

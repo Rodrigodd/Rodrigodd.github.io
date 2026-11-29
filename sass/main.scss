@@ -81,6 +81,44 @@ pre.with-header {
     }
 }
 
+// Terminal sessions (`console` code blocks, see src/highlight/console.rs).
+// The prompt is not selectable, so copying a command doesn't copy it. Some
+// programs are colored like in a terminal, with the ANSI colors of GitHub's
+// terminal, to match the highlight theme.
+:root {
+    --term-red: #cf222e;
+    --term-green: #1a7f37;
+    --term-yellow: #9a6700;
+    --term-blue: #0969da;
+    --term-cyan: #1b7c83;
+    --term-bright: #000000;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --term-red: #ff7b72;
+        --term-green: #56d364;
+        --term-yellow: #e3b341;
+        --term-blue: #79c0ff;
+        --term-cyan: #56d4dd;
+        --term-bright: #ffffff;
+    }
+}
+
+pre > code {
+    .term-prompt {
+        color: color-mix(in oklab, var(--code-fg), var(--code-bg) 40%);
+        user-select: none;
+    }
+    .term-bold { font-weight: bold; }
+    .term-red { color: var(--term-red); }
+    .term-green { color: var(--term-green); }
+    .term-yellow { color: var(--term-yellow); }
+    .term-blue { color: var(--term-blue); }
+    .term-cyan { color: var(--term-cyan); }
+    .term-bright { color: var(--term-bright); }
+}
+
 // On narrow screens, where the column takes the whole screen, code blocks
 // scroll across the whole screen width, while still starting aligned with the
 // text.

@@ -106,14 +106,14 @@ To assemble and link the program, we can use the assembler [NASM] and the linker
 [NASM]: https://www.nasm.us/
 [ld]: https://man7.org/linux/man-pages/man1/ld.1.html
 
-```shell
+```console
 $ nasm hello.as -f elf64 -o hello.o
 $ ld hello.o -o hello
 ```
 
 And running it:
 
-```shell
+```console
 $ ./hello
 Hello World!
 ```
@@ -128,7 +128,7 @@ go all the information that I will be explaining, but I will go in parts here.
 
 First, lake take a look at the `hello.o` object file:
 
-```
+```console
 $ readelf hello.o -h
 ELF Header:
   Magic:   7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
@@ -159,7 +159,7 @@ executable files) and the section headers.
 You may want to take a look on [the man page for the ELF format][ELF] to see in
 more detail what each field in the header means, and also for the parts below.
 
-```shell
+```console
 $ readelf hello.o -S
 There are 7 section headers, starting at offset 0x40:
 
@@ -201,7 +201,7 @@ has a link to the table that contains the symbol names).
 The readelf can pretty print the contents of some sections, as we will see in a
 moment, but you can also use `-x` to view the hex dump:
 
-```shell
+```console
 $ readelf hello.o -x .shstrtab
 
 Hex dump of section '.shstrtab':
@@ -214,7 +214,7 @@ Hex dump of section '.shstrtab':
 Here for example we can see that the section "section header string table" is a
 list of null byte terminated strings, with the first string being empty.
 
-```shell
+```console
 $ readelf hello.o -s
 
 Symbol table '.symtab' contains 7 entries:
@@ -236,7 +236,7 @@ Each symbol contains a value. In the case of `hello` and `start` it is the
 address of the symbol in its respective section (both are at the start of the
 section, so they are 0) and in `helloLen` is the length of the string.
 
-```shell
+```console
 $ readelf hello.o -r
 
 Relocation section '.rela.text' at offset 0x350 contains 1 entry:
@@ -254,7 +254,7 @@ If we look at the disassembly of the machine code, we can see that in offset
 `0xc` we have the last 8 bytes of the `movabs` instruction, the one that loads
 the address of the `hello` string:
 
-```shell
+```console
 $ objdump -d -M intel hello.o
 
 hello.o:     file format elf64-x86-64
@@ -280,7 +280,7 @@ correct address of the `hello` string.
 
 And we can see all this in action, by inspecting the `./hello` executable file:
 
-```shell
+```console
 $ readelf hello -S
 There are 6 section headers, starting at offset 0x2158:
 
@@ -309,7 +309,7 @@ Key to Flags:
 Here we can see that the address of the `.text` and `.data` sections have been
 set up to 0x401000 and 0x402000. Now if we take a look in the disassembly:
 
-```shell
+```console
 $ objdump -d -M intel hello
 
 hello:     file format elf64-x86-64
@@ -335,7 +335,7 @@ to `0x402000` (in little endian)!.
 Another thing you may notice if you run `readelf hello -a` is that it now
 contains a program header table:
 
-```shell
+```console
 $ readelf hello -l
 
 Elf file type is EXEC (Executable file)
@@ -418,7 +418,7 @@ hello]` rip relative addressing, saving a relocation!
 If you take a look at the disassembly now, you will see that that instruction is
 compiled down to `lea rsi, [rip+0x13]`:
 
-```shell
+```console
 $ nasm hello.as -f elf64 -o hello.o
 $ objdump -d -M intel hello.o
 
@@ -568,7 +568,7 @@ std::fs::write("hello.o", out).unwrap();
 If we take a look at the object generated, we see that everything is as we
 expected:
 
-```shell
+```console
 $ readelf -Srs hello.o
 There are 5 section headers, starting at offset 0xd8:
 
@@ -601,7 +601,7 @@ Symbol table '.symtab' contains 2 entries:
 
 Now let's link and run it:
 
-```shell
+```console
 $ ld hello.o -o hello
 $ ./hello
 Hello world!
@@ -838,7 +838,7 @@ fn main() -> ExitCode {
 
 And if we run:
 
-```shell
+```console
 $ cargo run -p singlepass-compiler -- programs/factor.bf
     Finished dev [unoptimized + debuginfo] target(s) in 0.03s
      Running `target/debug/singlepass-compiler programs/factor.bf`
@@ -899,7 +899,7 @@ my_write:
 
 If we assemble and link everything, we see that it continues to work:
 
-```shell
+```console
 $ nasm hello.as -f elf64 -o hello.o
 $ nasm write.as -f elf64 -o write.o
 $ ld hello.o write.o -o hello
@@ -909,7 +909,7 @@ Hello world!
 
 Now if we take a look at `hello.o` we will see that it now contains relocations:
 
-```shell
+```console
 $ readelf -r hello.o
 
 Relocation section '.rela.text' at offset 0x300 contains 1 entry:
@@ -994,7 +994,7 @@ obj.add_relocation(
 
 If we run and link to `write.o` we see that it works!
 
-```shell
+```console
 $ cargo run -p object-example -- obj
     Finished dev [unoptimized + debuginfo] target(s) in 0.03s
      Running `../target/debug/object-example obj`
@@ -1025,7 +1025,7 @@ We need to add the attribute `no_mangle` to make sure that `rustc` don't
 So we can compile the code to a static library using `rustc` (I didn't bother
 creating an entire cargo project for a single function):
 
-```shell
+```console
 $ rustc --crate-type=staticlib write.rs
 ```
 
@@ -1036,7 +1036,7 @@ running `ar -t libwrite.a`).
 Now we can try linking the library with our compiler object (make sure to put
 object files before the libraries that they depend on):
 
-```shell
+```console
 $ ld hello.o libwrite.a
 ```
 
@@ -1054,7 +1054,7 @@ all system libraries.
 The std also needs some extra static libraries. To get a list of them you can
 pass `--print=native-static-libs` to the rustc invocation:
 
-```shell
+```console
 $ rustc --crate-type=staticlib write.rs --print=native-static-libs
 note: Link against the following native artifacts when linking against this static library. The order and any duplication can be significant on some platforms.
 
@@ -1248,7 +1248,7 @@ fn to_elf_object(&self) -> Vec<u8> {
 
 Now if we compile everything:
 
-```shell
+```console
 $ cargo run -p singlepass-compiler -- ../programs/factor.bf
     Finished dev [unoptimized + debuginfo] target(s) in 0.03s
      Running `../target/debug/singlepass-compiler programs/factor.bf`
@@ -1295,7 +1295,7 @@ let start = add_symbol(entry_name);
 Then, if we use the `x86_64-pc-windows-gnu` target, we can continue to link our
 objects with GCC:
 
-```shell
+```console
 > rustc --crate-type staticlib bf_lib.rs --target=x86_64-pc-windows-gnu
 > cargo run -p singlepass-compiler -- ../programs/factor.bf
     Finished dev [unoptimized + debuginfo] target(s) in 0.17s
@@ -1348,7 +1348,7 @@ dynasm! { code
 
 If we test our program now:
 
-```shell
+```console
 > rustc --crate-type staticlib bf_lib.rs --target=x86_64-pc-windows-gnu
 > cargo run -p singlepass-compiler -- ../programs/factor.bf -o
     Finished dev [unoptimized + debuginfo] target(s) in 0.17s
@@ -1364,7 +1364,7 @@ It works!
 We can also use the `msvc` tool chain. If we open a "Developer Command Prompt
 for VS 22" (I have the Visual Studio 2022 installed), we can run the following:
 
-```shell
+```console
 > rustc --crate-type staticlib bf_lib.rs --target=x86_64-pc-windows-msvc -Copt-level=2 -Clto -Cpanic=abort
 > link /subsystem:console /entry:WinMain advapi32.lib advapi32.lib userenv.lib kernel32.lib kernel32.lib ws2_32.lib bcrypt.lib msvcrt.lib vcruntime.lib factor.o bf_lib.lib
 Microsoft (R) Incremental Linker Version 14.33.31629.0

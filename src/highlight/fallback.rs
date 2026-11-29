@@ -4,41 +4,18 @@
 //! highlight themes apply to them too. The tags are listed in arborium-theme's
 //! `highlights.rs`.
 
-use super::escape_html;
+use super::console;
+use super::tokens::Tokens;
 
 /// Highlight `code`, or return `None` if there is no highlighter for `lang`.
 pub fn highlight(lang: &str, code: &str) -> Option<String> {
     let tokens = match lang {
         "brainfuck" | "bf" => brainfuck(code),
         "clif" => clif(code),
+        "console" => console::highlight(code),
         _ => return None,
     };
     Some(tokens.to_html())
-}
-
-/// A list of tokens, each with an optional tag.
-#[derive(Default)]
-struct Tokens(Vec<(Option<&'static str>, String)>);
-
-impl Tokens {
-    /// Push a token, merging it with the previous one if they have the same tag.
-    fn push(&mut self, tag: Option<&'static str>, text: &str) {
-        match self.0.last_mut() {
-            Some((t, s)) if *t == tag => s.push_str(text),
-            _ => self.0.push((tag, text.to_string())),
-        }
-    }
-
-    fn to_html(&self) -> String {
-        let mut out = String::new();
-        for (tag, text) in &self.0 {
-            match tag {
-                Some(tag) => out.push_str(&format!("<a-{tag}>{}</a-{tag}>", escape_html(text))),
-                None => out.push_str(&escape_html(text)),
-            }
-        }
-        out
-    }
 }
 
 fn brainfuck(code: &str) -> Tokens {
