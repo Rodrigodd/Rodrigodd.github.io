@@ -249,12 +249,33 @@ $on-sidenotes: 1100px;
 
 // The summary of a folded note already says its number.
 details.footnote {
+  display: inline-flex;
+  align-items: baseline;
+  padding-left: $spacing-unit / 4;
+  position: relative;
+
+  p:first-of-type {
+      margin-top: 0;
+  }
+
   .footnote-body {
     padding-left: 0;
   }
 
+  summary::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    height: 100%;
+  }
+
   .footnote-num {
     display: none;
+  }
+}
+details.footnote[open] {
+  summary > span {
+      display: none;
   }
 }
 

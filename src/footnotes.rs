@@ -176,11 +176,13 @@ fn note_html(mode: Footnotes, name: &str, ix: u32) -> (String, String) {
         "footnote"
     };
     let id = escape_html(&format!("fn-{name}"));
-    let body = format!("<div class=\"footnote-body\"><sup class=\"footnote-num\">{ix}</sup>\n");
+    let body = format!(
+        "<div class=\"footnote-body\" id=\"{id}\"><sup class=\"footnote-num\">{ix}</sup>\n"
+    );
     if fold {
         (
             format!(
-                "<details class=\"{class}\" id=\"{id}\"><summary>Footnote {ix}</summary>{body}"
+                "<details class=\"{class}\"><summary><span>Footnote {ix}</span></summary>{body}"
             ),
             "</div></details>\n".into(),
         )
