@@ -7,12 +7,10 @@ footnotes: fold
 ---
 
 <!-- [!TODO] -->
-<!-- - check if I didn't explain that the section addresses are only used by the programing tool. -->
 <!-- - Make the repository publicy -->
 <!-- - Add syntax highlight to Rust inline assembly -->
 <!-- - Highlihgt inline code based on previous code block -->
 <!-- - Fix video replay speed -->
-<!-- - remove the comment above `main` after the asm was moved to another crate -->
 
 I recently got a small arm based microcontroller, and I though that would be a good opportunity to learn the fundamentals of ARM based microcontrollers at a deeper level, and also how to write Rust code (or any code even) for them.
 
@@ -482,7 +480,7 @@ For the PIC32CM6408PL10048 in particular, on reset it runs some initialization c
 
 So, our binary need to have a vector table, correctly populated and positioned at the start of flash. We can update our linker script to do that:
 
-```linkerscript source="linker.ld@e9b13c0"
+```linkerscript source="linker.ld@753129d"
 /* then we declare our output sections, what input sections they should contain,
  * and where they should be located in memory. */
 SECTIONS {
@@ -574,10 +572,10 @@ Because any Rust code already assumes that its runtime is initialized, we cannot
 
 We will replace the current `fn _start()` function with the following `global_asm!` call:
 
-```rust source="src/main.rs@e9b13c0"
+```rust source="src/main.rs@753129d"
 core::arch::global_asm! {
     r#"
-/* Declare `_start` label as a externally visible symbol */
+/* Declare `_start` label as an externally visible symbol */
 .global _start
 
 /* specifies that the symbol `_start` points to a thumb instruction */
@@ -612,11 +610,11 @@ _start:
     ldr r2, =data_end
 
 .Lcopy_data_loop:
-    /* if r1 is at bss_end, stop the loop and proceed to call main */
+    /* if r1 is at data_end, stop the loop and proceed to call main */
     cmp r1, r2
     bcs .Lcall_main
 
-    /* load a 32bit value from r0 address, and store it at r1 address*/
+    /* load a 32bit value from r0 address, and store it at r1 address */
     ldr r3, [r0]
     str r3, [r1]
     /* increment r0 and r1 by 4, then loop */
@@ -629,7 +627,7 @@ _start:
     /* main has no arguments, so no setup required */
     bl main
 
-/* if main returns, just run a infinite loop */
+/* if main returns, just run an infinite loop */
 .Lhang:
     b .Lhang
     "#
@@ -656,7 +654,7 @@ extern "C" fn main() {
     let mut a = 1;
     let mut b = 1;
     for _ in 0..10 {
-        (a, b) = (b, a + 1);
+        (a, b) = (b, a + b);
     }
 }
 ```
@@ -704,7 +702,7 @@ In Rust the use of `unsafe` code code is strongly discouraged unless absolutely 
 
 But for now, we can use the following code to blink our LED:
 
-```rust source="src/main.rs@2b821cb"
+```rust source="src/main.rs@e6fc6ff"
 const DIR01: *mut u32 = 0x41000080 as *mut u32;
 const OUT01: *mut u32 = 0x41000090 as *mut u32;
 
@@ -882,11 +880,11 @@ This is would be a Race condition. But Rust was build to make exactly that kind 
 
 We could introduce a runtime check using a Mutex lock or something, but Rust can do better. First we create a type `PORT`, representing our peripheral, in a new module named `port`:
 
-```rust source="src/main.rs@9e68176"
+```rust source="src/main.rs@6bdcfa7"
 mod port;
 ```
 
-```rust source="src/port.rs@9e68176"
+```rust source="src/port.rs@6bdcfa7"
 /// Interface for the PORT Peripheral.
 pub struct PORT(());
 ```
@@ -895,10 +893,10 @@ pub struct PORT(());
 
 Then we add a public method for creating this type:
 
-```rust source="src/port.rs@9e68176"
+```rust source="src/port.rs@6bdcfa7"
 pub struct PORT(());
 impl PORT {
-    /// Create an new `PORT`.
+    /// Create a new `PORT`.
     ///
     /// # SAFETY
     ///
@@ -912,7 +910,7 @@ impl PORT {
 
 Then we update our previously unsafe function to:
 
-```rust source="src/main.rs@9e68176"
+```rust source="src/main.rs@6bdcfa7"
 /// SAFETY: must only be accessed if holding `&mut PORT`.
 const DIR01: *mut u32 = 0x41000080 as *mut u32;
 /// SAFETY: must only be accessed if holding `&mut PORT`.
@@ -920,7 +918,7 @@ const OUT01: *mut u32 = 0x41000090 as *mut u32;
 
 /// Set LED0 On or Off.
 fn set_led0(_port: &mut PORT, on: bool) {
-    // SAFETY: we have a exclusive reference to `PORT`
+    // SAFETY: we have an exclusive reference to `PORT`
     // so it is safe to access PORT registers.
     unsafe {
         let dir = DIR01.read_volatile();
@@ -944,7 +942,7 @@ Then later `set_led0` receives a `&mut PORT`. In Rust, `&mut PORT` means *exclus
 
 Main becomes then:
 
-```rust source="src/main.rs@9e68176"
+```rust source="src/main.rs@6bdcfa7"
 mod port;
 use crate::port::PORT;
 
@@ -971,7 +969,7 @@ Of course the previous code is very contrived, you would never expose a safe abs
 
 First we can declare some struct to represent the register block:
 
-```rust source="src/port.rs@567258a"
+```rust source="src/port.rs@039f640"
 #[repr(C)]
 struct PORTRegisterBlock {
     groups: [PORTGroupRegisterBlock; 2],
@@ -1000,7 +998,7 @@ Notice that we use the attribute `repr(C, align=0x80)` to make sure the fields a
 
 Then we update our `PORT` type with methods and types that give a safe and convenient abstraction over the PORT peripheral.
 
-```rust source="src/port.rs@567258a" collapse
+```rust source="src/port.rs@039f640" collapse
 #[derive(Clone, Copy)]
 pub enum PortDirection {
     Input,
@@ -1029,7 +1027,7 @@ impl PortPin {
 /// Interface for the PORT Peripheral.
 pub struct PORT(());
 impl PORT {
-    /// Create an new `PORT`.
+    /// Create a new `PORT`.
     ///
     /// # SAFETY
     ///
@@ -1039,7 +1037,7 @@ impl PORT {
     }
 
     /// SAFETY: The return pointer points to MMIO, therefore the pointer (and
-    /// any derivative) can never be cast to a reference, and only volatiles
+    /// any derivative) can never be cast to a reference, and only volatile
     /// reads and writes are allowed on it.
     const fn ptr(&mut self) -> *mut PORTRegisterBlock {
         0x41000000 as *mut PORTRegisterBlock
@@ -1129,7 +1127,7 @@ Note that we marked `PORT` with `pub` but not `PORTRegisterBlock` and the method
 
 Finally our application function became as simple as:
 
-```rust source="src/main.rs@567258a"
+```rust source="src/main.rs@039f640"
 const LED0: PortPin = PortPin::PB02;
 
 /// Set LED0 On or Off.
@@ -1150,7 +1148,7 @@ In order to have a better separation on what is *hardware abstraction code* and 
 
 We can first define edit our root `Cargo.toml` to define a workspace:
 
-```toml source="Cargo.toml@4322b74"
+```toml source="Cargo.toml@1d85e26"
 [workspace]
 
 [package]
@@ -1174,7 +1172,7 @@ $ cargo add --path ./pic32cm6408l10-hal
 
 Our `Cargo.toml` then becomes:
 
-```toml source="Cargo.toml@4322b74"
+```toml source="Cargo.toml@1d85e26"
 [workspace]
 members = ["pic32cm6408l10-hal"]
 
@@ -1193,7 +1191,7 @@ Then we can move `port.rs` to the `pic32cm6408l10-hal/src/`, and the `global_asm
 
 At the end:
 
-```rust source="src/main.rs@4322b74" collapse
+```rust source="src/main.rs@1d85e26" collapse
 #![no_std]
 #![no_main]
 
@@ -1214,7 +1212,6 @@ fn set_led0(port: &mut PORT, on: bool) {
     port.set_pin_output(LED0, !on);
 }
 
-// Declare the `main` function the code above calls into.
 #[unsafe(no_mangle)]
 extern "C" fn main() {
     // SAFETY: PORT::steal() is only called here.
@@ -1231,7 +1228,7 @@ extern "C" fn main() {
 pub fn delay_1s() {
     let count: u32 = 1_333_333;
 
-    // for intruction cycle counts, see:
+    // for instruction cycle counts, see:
     // Cortex-M0+ Technical Reference Manual, Table 3-1
     unsafe {
         core::arch::asm!(
@@ -1245,14 +1242,14 @@ pub fn delay_1s() {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@4322b74" collapse
+```rust source="pic32cm6408l10-hal/src/lib.rs@1d85e26" collapse
 #![no_std]
 
 pub mod port;
 
 core::arch::global_asm! {
     r#"
-/* Declare `_start` label as a externally visible symbol */
+/* Declare `_start` label as an externally visible symbol */
 .global _start
 
 /* specifies that the symbol `_start` points to a thumb instruction */
@@ -1287,11 +1284,11 @@ _start:
     ldr r2, =data_end
 
 .Lcopy_data_loop:
-    /* if r1 is at bss_end, stop the loop and proceed to call main */
+    /* if r1 is at data_end, stop the loop and proceed to call main */
     cmp r1, r2
     bcs .Lcall_main
 
-    /* load a 32bit value from r0 address, and store it at r1 address*/
+    /* load a 32bit value from r0 address, and store it at r1 address */
     ldr r3, [r0]
     str r3, [r1]
     /* increment r0 and r1 by 4, then loop */
@@ -1304,7 +1301,7 @@ _start:
     /* main has no arguments, so no setup required */
     bl main
 
-/** if main returns, just run a infinite loop */
+/* if main returns, just run an infinite loop */
 .Lhang:
     b .Lhang
     "#
@@ -1334,11 +1331,11 @@ It also have a calibration register that optionally contains a reference value f
 
 Based on that we can already create a abstraction for SysTick:
 
-```rust source="pic32cm6408l10-hal/src/systick.rs@85044af"
+```rust source="pic32cm6408l10-hal/src/systick.rs@b5bff3c"
 /// Interface for the SysTick Peripheral.
 pub struct SysTick(());
 impl SysTick {
-    /// Create an new `SysTick`.
+    /// Create a new `SysTick`.
     ///
     /// # SAFETY
     ///
@@ -1349,7 +1346,7 @@ impl SysTick {
     }
 
     /// SAFETY: The return pointer points to MMIO, therefore the pointer (and
-    /// any derivative) can never be cast to a reference, and only volatiles
+    /// any derivative) can never be cast to a reference, and only volatile
     /// reads and writes are allowed on it.
     fn ptr(&mut self) -> *mut SysTickRegisterBlock {
         0xE000E010 as *mut SysTickRegisterBlock
@@ -1367,7 +1364,7 @@ impl SysTick {
 
     /// Read Control and Status Register
     ///
-    /// This function reads `SYST_CSR`. Reading this registers clears
+    /// This function reads `SYST_CSR`. Reading this register clears
     /// `COUNTFLAG`.
     pub fn read_control(&mut self) -> u32 {
         unsafe {
@@ -1384,9 +1381,9 @@ impl SysTick {
         (self.read_control() & (1 << 16)) != 0
     }
 
-    /// Write the Control and Status Regiters.
+    /// Write the Control and Status Register.
     ///
-    /// if `enable` is true, enables the timer counting. If `tick_interrupt` is
+    /// If `enable` is true, enables the timer counting. If `tick_interrupt` is
     /// true, triggers the SysTick exception on every count to 0.
     pub fn write_control(&mut self, enable: bool, tick_interrupt: bool) {
         unsafe {
@@ -1397,7 +1394,7 @@ impl SysTick {
         }
     }
 
-    /// Write the Relaod Value Register.
+    /// Write the Reload Value Register.
     ///
     /// `value` should fit in 24-bit.
     pub fn write_reload_value(&mut self, value: u32) {
@@ -1441,7 +1438,7 @@ struct SysTickRegisterBlock {
     /// | Bit(s) | Name | Function |
     /// | --- | --- | --- |
     /// | 31:24 | Reserved |
-    /// | 23:0 | RELOAD | Value loaded in SYST_CSR after reaching 0.
+    /// | 23:0 | RELOAD | Value loaded in SYST_CVR after reaching 0.
     syst_rvr: u32,
     /// Current Value Register (SYST_CVR)
     ///
@@ -1464,14 +1461,14 @@ struct SysTickRegisterBlock {
 
 We can also create a `Peripherals` wrapper type over all peripherals of the HAL crate, so the application code need to do only a single `unsafe` call, instead of one per peripheral:
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@85044af"
+```rust source="pic32cm6408l10-hal/src/lib.rs@b5bff3c"
 /// Interface for all Peripherals.
 pub struct Peripherals {
     pub port: PORT,
     pub sys_tick: SysTick,
 }
 impl Peripherals {
-    /// Create an new `Peripherals`.
+    /// Create a new `Peripherals`.
     ///
     /// # SAFETY
     ///
@@ -1488,7 +1485,7 @@ impl Peripherals {
 
 We can them rewrite our main code as:
 
-```rust source="src/main.rs@85044af"
+```rust source="src/main.rs@b5bff3c"
 const LED0: PortPin = PortPin::PB02;
 
 /// Set LED0 On or Off.
@@ -1498,7 +1495,6 @@ fn set_led0(port: &mut PORT, on: bool) {
     port.set_pin_output(LED0, !on);
 }
 
-// Declare the `main` function the code above calls into.
 #[unsafe(no_mangle)]
 extern "C" fn main() {
     // SAFETY: Peripherals::steal() is only called here.
@@ -1527,8 +1523,8 @@ For that to work we need to implement SysTick exception handler, otherwise our c
 
 Previously we implemented only the initial stack pointer and the `Reset` exception handler, directly in the linker. We can instead make a array in Rust with all exception handlers, put it in a special section, and then use the linker to put it in the correct place.
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@c9e2d23"
-// We declare a extern symbol for each exception handler
+```rust source="pic32cm6408l10-hal/src/lib.rs@24dbb55"
+// We declare an extern symbol for each exception handler
 unsafe extern "C" {
     // See Table B1-3 of "ARMv6-M Architecture Reference Manual"
     fn Reset();
@@ -1621,7 +1617,7 @@ pub static VECTOR_TABLE: [Vector; 47] = [
 
 I also rename the symbol `_start` to `Reset` in the `global_asm!` block in `lib.rs`, to match the exception name. Then in the linker script:
 
-```linkerscript source="linker.ld@c9e2d23"
+```linkerscript source="linker.ld@24dbb55"
 SECTIONS {
     /* define the .vector_table at start of FLASH */
     .vector_table ORIGIN(FLASH) : {
@@ -1635,7 +1631,7 @@ SECTIONS {
     /* ... */
 }
 
-/* Mark `Reset` as the entry so the linker does not warning about
+/* Mark `Reset` as the entry so the linker does not warn about
  * a missing `_start` */
 ENTRY(Reset)
 ```
@@ -1648,14 +1644,14 @@ Another thing to notice is that we are using `extern "C"` as the ABI of those fu
 
 The way it is now, the application code would need to implement all interrupt handlers, otherwise a "undefined symbol" error would happen on linking. To avoid that we can adjust our linker to provide a fallback implementation. First define that default handler in our HAL crate:
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@c9e2d23"
+```rust source="pic32cm6408l10-hal/src/lib.rs@24dbb55"
 #[unsafe(export_name = "DefaultExceptionHandler")]
 unsafe extern "C" fn default_exception_handler() {}
 ```
 
 Then in the linker we can use the `PROVIDE` statement to make this exception handler be the fallback symbol for any undefined exception handler. When the application code actually provides the interrupt implementation, the `PROVIDE` statement takes no effect:
 
-```linkerscript source="linker.ld@c9e2d23"
+```linkerscript source="linker.ld@24dbb55"
 PROVIDE(Reset = DefaultExceptionHandler);
 PROVIDE(NMI = DefaultExceptionHandler);
 PROVIDE(HardFault = DefaultExceptionHandler);
@@ -1683,7 +1679,7 @@ PROVIDE(AC = DefaultExceptionHandler);
 
 For our application, the default interrupt handler is enough as we just want to wait for the interrupt to happen, and the peripheral already have a flag for when the timer has reached zero. Now our application code becomes:
 
-```rust source="src/main.rs@c9e2d23"
+```rust source="src/main.rs@24dbb55"
 pub fn delay_1s(sys_tick: &mut SysTick) {
     // Main clock is at 4MHz
     sys_tick.init(4_000_000, true);
@@ -1711,7 +1707,7 @@ Lets start by just reading the button using the PORT peripheral, before setting 
 
 For that we need some extra methods in our `PORT` type:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@f0ff535"
+```rust source="pic32cm6408l10-hal/src/port.rs@106764a"
 pub struct PortPinConfig {
     // Enable peripheral multiplexer.
     pub peripheral_multiplexer: bool,
@@ -1774,11 +1770,10 @@ impl PORTGroup<'_> {
 
 Then we can modify our main to, for example, make the led blink faster while the button is being pressed.
 
-```rust source="src/main.rs@f0ff535"
+```rust source="src/main.rs@106764a"
 // Low level means pressed
 const SW0: PortPin = PortPin::PB03;
 
-// Declare the `main` function the code above calls into.
 #[unsafe(no_mangle)]
 extern "C" fn main() {
     // SAFETY: Peripherals::steal() is only called here.
@@ -1844,10 +1839,10 @@ For interrupts to work we need get a couple more peripherals working:
 
 Here is are the code for each peripheral:
 
-```rust source="pic32cm6408l10-hal/src/mclk.rs@488fc62" collapse
+```rust source="pic32cm6408l10-hal/src/mclk.rs@bf66724" collapse
 pub struct MCLK(());
 impl MCLK {
-    /// Create an new `MCLK`.
+    /// Create a new `MCLK`.
     ///
     /// # SAFETY
     ///
@@ -1858,7 +1853,7 @@ impl MCLK {
     }
 
     /// SAFETY: The return pointer points to MMIO, therefore the pointer (and
-    /// any derivative) can never be cast to a reference, and only volatiles
+    /// any derivative) can never be cast to a reference, and only volatile
     /// reads and writes are allowed on it.
     fn ptr(&mut self) -> *mut MCLKRegisterBlock {
         0x40000800 as *mut MCLKRegisterBlock
@@ -1943,10 +1938,10 @@ pub enum MclkPeripheral {
 
 ```
 
-```rust source="pic32cm6408l10-hal/src/nvic.rs@488fc62" collapse
+```rust source="pic32cm6408l10-hal/src/nvic.rs@bf66724" collapse
 pub struct NVIC(());
 impl NVIC {
-    /// Create an new `NVIC`.
+    /// Create a new `NVIC`.
     ///
     /// # SAFETY
     ///
@@ -1957,7 +1952,7 @@ impl NVIC {
     }
 
     /// SAFETY: The return pointer points to MMIO, therefore the pointer (and
-    /// any derivative) can never be cast to a reference, and only volatiles
+    /// any derivative) can never be cast to a reference, and only volatile
     /// reads and writes are allowed on it.
     fn ptr(&mut self) -> *mut NVICRegisterBlock {
         0xE000E100 as *mut NVICRegisterBlock
@@ -2022,10 +2017,10 @@ pub enum NvicInterrupt {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/eic.rs@488fc62" collapse
+```rust source="pic32cm6408l10-hal/src/eic.rs@bf66724" collapse
 pub struct EIC(());
 impl EIC {
-    /// Create an new `EIC`.
+    /// Create a new `EIC`.
     ///
     /// # SAFETY
     ///
@@ -2036,7 +2031,7 @@ impl EIC {
     }
 
     /// SAFETY: The return pointer points to MMIO, therefore the pointer (and
-    /// any derivative) can never be cast to a reference, and only volatiles
+    /// any derivative) can never be cast to a reference, and only volatile
     /// reads and writes are allowed on it.
     fn ptr(&mut self) -> *mut EICRegisterBlock {
         0x40002800 as *mut EICRegisterBlock
@@ -2091,7 +2086,7 @@ impl EIC {
         }
     }
 
-    /// Enable or disables the interrupt for EXTINTn, where n is `extint`.
+    /// Enables or disables the interrupt for EXTINTn, where n is `extint`.
     pub fn enable_interrupt(&mut self, extint: u8, enable: bool) {
         unsafe {
             if enable {
@@ -2156,7 +2151,7 @@ impl TryFrom<u8> for EicSensing {
 
 And our new `PORT` API for configuring the pin matrix:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@488fc62" collapse
+```rust source="pic32cm6408l10-hal/src/port.rs@bf66724" collapse
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PortPin {
     group: PortGroup,
@@ -2194,7 +2189,7 @@ impl PORTGroup<'_> {
     fn set_pin_mux(&self, number: u8, peripheral_function: u8) {
         unsafe {
             let idx = number / 2;
-            let offset = 4 * number % 2;
+            let offset = 4 * (number % 2);
             let reg = &raw mut (*self.group).pmux[idx as usize];
             let value = reg.read_volatile();
             reg.write_volatile(
@@ -2208,7 +2203,7 @@ impl PORTGroup<'_> {
 
 Then in our application code we enable the peripheral multiplexer for our pin, set its peripheral function to EXTINT\[3\], enable the clock for EIC, configure EIC to interrupt on level low of EXTINT\[3\], and finally enable EIC interrupts in NVIC:
 
-```rust source="src/main.rs@488fc62"
+```rust source="src/main.rs@bf66724"
 fn config_sw0_interrupt(
     port: &mut PORT,
     mclk: &mut MCLK,
@@ -2251,7 +2246,7 @@ And we can also set a global variable to keep track of the button state so we ca
 
 At then end the code becomes:
 
-```rust source="src/main.rs@488fc62"
+```rust source="src/main.rs@bf66724"
 static BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(export_name = "EIC")]
@@ -2331,18 +2326,18 @@ instructions `mrs` (move to register from special register), `msr` (move to
 special register from register), or `cpsie`/`cpsid` (change processor state:
 interrupt enable/disable) to access it. So naturally use assembly for it.
 
-To make things safer, we will encapsulate this mechanism inside a `critical_section` function that disable the interrupts, runs the given closure then enable the interrupts again before returning. I also created a `CriticalSection` token, that is only available inside the `critical_section`, and a `Mutex` type that only gives access to its content when a exclusive reference to the `CriticalSection` token is provided.
+To make things safer, we will encapsulate this mechanism inside a `critical_section` function that disable the interrupts, runs the given closure then enable the interrupts again before returning. I also created a `CriticalSection` token, that is only available inside the `critical_section`, and a `Mutex` type that only gives access to its content when an exclusive reference to the `CriticalSection` token is provided.
 
 I also use the special register IPSR to check if we are not in the NMI or Hardfault
 exception handlers, so they don't break our code invariants.
 
 The abstraction becomes like this:
 
-```rust source="pic32cm6408l10-hal/src/critical_section.rs@71d661b" collapse
+```rust source="pic32cm6408l10-hal/src/critical_section.rs@541ace4" collapse
 use core::{arch::asm, cell::UnsafeCell};
 
 /// A mutual exclusion type, that only allows getting access to its internal
-/// value whithin a critical section.
+/// value within a critical section.
 pub struct Mutex<T> {
     // We cannot get a `&mut T` from inside of a `&Wrapper<T> unless we
     // use the special `UnsafeCell` type.
@@ -2363,10 +2358,10 @@ impl<T> Mutex<T> {
     }
 }
 
-/// A token type that proofs the code is running within a critical section.
+/// A token type that proves the code is running within a critical section.
 pub struct CriticalSection(());
 
-/// Runs the closure `f` in a critical section. This runs `f` with a elevated
+/// Runs the closure `f` in a critical section. This runs `f` with an elevated
 /// priority of 0, preventing concurrency with other execution contexts.
 ///
 /// # Panic
@@ -2394,7 +2389,7 @@ pub fn critical_section<T>(f: impl FnOnce(&mut CriticalSection) -> T) -> T {
     }
 }
 
-/// Returns true if current execution the NMI (priority -2) or HardFault
+/// Returns true if currently executing the NMI (priority -2) or HardFault
 /// (priority -1) handler.
 fn is_negative_priority() -> bool {
     let ret: u32;
@@ -2425,7 +2420,7 @@ fn enable_interrupts() {
 
 Then in our application we declare a global `Mutex<Option<EIC>>`, in `main` we move the `EIC` we have to this global, and when we need to access it we use a `critical_section`:
 
-```rust source="src/main.rs@71d661b"
+```rust source="src/main.rs@541ace4"
 static BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 static EIC: Mutex<Option<EIC>> = Mutex::new(None);
 
