@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use notify::{RecursiveMode, Watcher};
 use tiny_http::{Header, Request, Response, Server};
 use tungstenite::protocol::Role;
@@ -134,11 +134,16 @@ pub fn serve(
     // Bind every address first, so that an error is reported before building.
     let servers = addrs
         .iter()
-        .map(|&ip| {
+        .filter_map(|&ip| {
             let addr = SocketAddr::new(ip, port);
-            Server::http(addr).map_err(|e| anyhow::anyhow!("binding {addr}: {e}"))
+            Server::http(addr)
+                .inspect_err(|e| println!("Error binding {addr}: {e}"))
+                .ok()
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<Vec<_>>();
+    if servers.is_empty() {
+        bail!("All serve bindings fail");
+    }
     let site = Arc::new(Site {
         out: out.to_path_buf(),
         version: Version::default(),
