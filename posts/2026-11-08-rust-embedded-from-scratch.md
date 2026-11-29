@@ -1001,7 +1001,7 @@ Notice that we use the attribute `repr(C, align=0x80)` to make sure the fields a
 
 Then we update our `PORT` type with methods and types that give a safe and convenient abstraction over the PORT peripheral.
 
-```rust source="src/port.rs@567258a"
+```rust source="src/port.rs@567258a" collapse
 #[derive(Clone, Copy)]
 pub enum PortDirection {
     Input,
@@ -1194,7 +1194,7 @@ Then we can move `port.rs` to the `pic32cm6408l10-hal/src/`, and the `global_asm
 
 At the end:
 
-```rust source="src/main.rs@4322b74"
+```rust source="src/main.rs@4322b74" collapse
 #![no_std]
 #![no_main]
 
@@ -1246,7 +1246,7 @@ pub fn delay_1s() {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@4322b74"
+```rust source="pic32cm6408l10-hal/src/lib.rs@4322b74" collapse
 #![no_std]
 
 pub mod port;
@@ -1845,7 +1845,7 @@ For interrupts to work we need get a couple more peripherals working:
 
 Here is are the code for each peripheral:
 
-```rust source="pic32cm6408l10-hal/src/mclk.rs@488fc62"
+```rust source="pic32cm6408l10-hal/src/mclk.rs@488fc62" collapse
 pub struct MCLK(());
 impl MCLK {
     /// Create an new `MCLK`.
@@ -1944,7 +1944,7 @@ pub enum MclkPeripheral {
 
 ```
 
-```rust source="pic32cm6408l10-hal/src/nvic.rs@488fc62"
+```rust source="pic32cm6408l10-hal/src/nvic.rs@488fc62" collapse
 pub struct NVIC(());
 impl NVIC {
     /// Create an new `NVIC`.
@@ -2023,7 +2023,7 @@ pub enum NvicInterrupt {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/eic.rs@488fc62"
+```rust source="pic32cm6408l10-hal/src/eic.rs@488fc62" collapse
 pub struct EIC(());
 impl EIC {
     /// Create an new `EIC`.
@@ -2157,7 +2157,7 @@ impl TryFrom<u8> for EicSensing {
 
 And our new `PORT` API for configuring the pin matrix:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@488fc62"
+```rust source="pic32cm6408l10-hal/src/port.rs@488fc62" collapse
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PortPin {
     group: PortGroup,
@@ -2339,7 +2339,7 @@ exception handlers, so they don't break our code invariants.
 
 The abstraction becomes like this:
 
-```rust source="pic32cm6408l10-hal/src/critical_section.rs@71d661b"
+```rust source="pic32cm6408l10-hal/src/critical_section.rs@71d661b" collapse
 use core::{arch::asm, cell::UnsafeCell};
 
 /// A mutual exclusion type, that only allows getting access to its internal

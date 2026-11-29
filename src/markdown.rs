@@ -76,14 +76,15 @@ pub fn render(
         bail!("broken links: {}", broken.join(", "));
     }
 
-    // Give code blocks with a `source` attribute a header with the file path.
+    // Render code blocks with attributes: a header with the file path for
+    // `source`, and a button to expand the block for `collapse`.
     let code_blocks: Vec<_> = root
         .descendants()
         .filter(|n| matches!(n.data().value, NodeValue::CodeBlock(_)))
         .collect();
     let mut diagnostics = Vec::new();
     for node in code_blocks {
-        add_source_header(node, sources, &mut diagnostics);
+        render_code_block(node, sources, &mut diagnostics);
     }
 
     footnotes::place(
@@ -116,50 +117,80 @@ pub fn render(
     })
 }
 
-/// If the code block `node` has a `source` attribute in its info string (e.g.
-/// ```` ```rust source="src/main.rs" ````), render it with a header inside
-/// its `pre`, so the header is in the same scroll container as the code (see
-/// `sass/main.scss`). The `pre` gets the class `with-header`, and the header
-/// is a `span`, as a `pre` can only contain phrasing content.
-fn add_source_header(node: &AstNode, sources: &CodeSources, diagnostics: &mut Vec<Diagnostic>) {
+/// Render the code block `node` as HTML if its info string has attributes
+/// that need more than what comrak renders:
+///
+/// - `source` (e.g. ```` ```rust source="src/main.rs" ````): a header with the
+///   file path inside its `pre`, so the header is in the same scroll container
+///   as the code (see `sass/main.scss`). The `pre` gets the class
+///   `with-header`, and the header is a `span`, as a `pre` can only contain
+///   phrasing content.
+/// - `collapse` (e.g. ```` ```rust collapse ````): the block has a limited
+///   height, scrolling vertically, and a button below the code expands it to
+///   its full height. The button is a `label` wrapping a hidden checkbox, so
+///   it works without JavaScript. Like the header, it is inside the `pre`, so
+///   it scrolls horizontally with the code (see `sass/main.scss`).
+fn render_code_block(node: &AstNode, sources: &CodeSources, diagnostics: &mut Vec<Diagnostic>) {
     let mut data = node.data_mut();
     let fence_line = data.sourcepos.start.line;
     let NodeValue::CodeBlock(block) = &data.value else {
         return;
     };
     let (lang, attrs) = parse_info(&block.info);
-    let Some(source) = attrs.iter().find(|(k, _)| *k == "source").map(|(_, v)| *v) else {
+    let attr = |name: &str| attrs.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
+    let source = attr("source");
+    let collapse = attr("collapse").is_some();
+    if source.is_none() && !collapse {
         return;
-    };
-    let lines = attrs.iter().find(|(k, _)| *k == "lines").map(|(_, v)| *v);
-    let header = code_source::resolve(
-        &Block {
-            source,
-            lines,
-            code: &block.literal,
-            fence_line,
-        },
-        sources.repo,
-        sources.origin.as_ref(),
-        diagnostics,
-    );
+    }
 
-    let path = escape_html(&header.path);
-    let title = match &header.url {
-        Some(url) => format!("<a href=\"{}\">{path}</a>", escape_html(url)),
-        None => format!("<span>{path}</span>"),
-    };
+    let header = source.map(|source| {
+        let header = code_source::resolve(
+            &Block {
+                source,
+                lines: attr("lines"),
+                code: &block.literal,
+                fence_line,
+            },
+            sources.repo,
+            sources.origin.as_ref(),
+            diagnostics,
+        );
+        let path = escape_html(&header.path);
+        match &header.url {
+            Some(url) => format!("<a href=\"{}\">{path}</a>", escape_html(url)),
+            None => format!("<span>{path}</span>"),
+        }
+    });
+
     // Like comrak renders code blocks (see `Highlighter` below).
     let class = if lang.is_empty() {
         String::new()
     } else {
         format!(" class=\"language-{}\"", escape_html(lang))
     };
-    let html = format!(
-        "<pre class=\"with-header\"><span class=\"code-header\">{title}</span>\
-         <code{class}>{}</code></pre>\n",
-        highlight(lang, &block.literal)
+    let code = highlight(lang, &block.literal);
+    let mut classes = Vec::new();
+    if header.is_some() {
+        classes.push("with-header");
+    }
+    if collapse {
+        classes.push("code-collapse");
+    }
+    let header = header
+        .map(|title| format!("<span class=\"code-header\">{title}</span>"))
+        .unwrap_or_default();
+    let button = if collapse {
+        "<label class=\"code-collapse-button\">\
+         <input type=\"checkbox\" aria-label=\"Expand code\"></label>"
+    } else {
+        ""
+    };
+    let mut html = format!(
+        "<pre class=\"{}\">{header}<code{class}>{code}</code>{button}</pre>",
+        classes.join(" ")
     );
+    html.push('\n');
     data.value = NodeValue::HtmlBlock(NodeHtmlBlock {
         block_type: 6,
         literal: html,
@@ -167,21 +198,31 @@ fn add_source_header(node: &AstNode, sources: &CodeSources, diagnostics: &mut Ve
 }
 
 /// Split the info string of a code block into its language and its
-/// attributes, e.g. `rust source="src/main.rs" lines=1-3`.
+/// attributes, e.g. `rust source="src/main.rs" lines=1-3 collapse`. An
+/// attribute without a value, like `collapse`, has an empty value.
 fn parse_info(info: &str) -> (&str, Vec<(&str, &str)>) {
     let info = info.trim();
     let (lang, mut rest) = info.split_once(char::is_whitespace).unwrap_or((info, ""));
     let mut attrs = Vec::new();
     loop {
         rest = rest.trim_start();
-        let Some((key, value)) = rest.split_once('=') else {
+        if rest.is_empty() {
             break;
+        }
+        let key_end = rest
+            .find(|c: char| c == '=' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        let (key, tail) = rest.split_at(key_end);
+        let Some(value) = tail.strip_prefix('=') else {
+            attrs.push((key, ""));
+            rest = tail;
+            continue;
         };
         let (value, tail) = match value.strip_prefix('"') {
             Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
             None => value.split_once(char::is_whitespace).unwrap_or((value, "")),
         };
-        attrs.push((key.trim(), value));
+        attrs.push((key, value));
         rest = tail;
     }
     (lang, attrs)

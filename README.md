@@ -41,6 +41,10 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
   the path, linking to the file on GitHub at the lines the snippet was found at
   (or at `lines="10-25"`). A warning is printed if the file or snippet isn't
   found; see `src/code_source.rs` for how snippets are matched.
+
+  A long code block can be collapsed with ```` ```rust collapse ````: it is
+  shown with a limited height, scrolling vertically, and a button below it
+  expands it.
 - `pages/`: other pages (Markdown or HTML), with a `layout` in the front matter.
 - `templates/`: [minijinja](https://docs.rs/minijinja) templates.
 - `sass/`: the stylesheet, including the vendored [minima](https://github.com/jekyll/minima) theme.
