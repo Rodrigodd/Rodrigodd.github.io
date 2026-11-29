@@ -21,6 +21,12 @@ pre {
     border-radius: 0;
     background: transparent;
     overflow-x: auto;
+    // Hide the horizontal scrollbar: the block can still be scrolled with a
+    // trackpad, touch, or shift + mouse wheel.
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+        display: none;
+    }
 
     > code {
         display: block;

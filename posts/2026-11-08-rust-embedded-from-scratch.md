@@ -11,7 +11,6 @@ footnotes: fold
 <!-- - Make the repository publicy -->
 <!-- - Add syntax highlight to Rust inline assembly -->
 <!-- - Highlihgt inline code based on previous code block -->
-<!-- - Hide horizontal bars in code block -->
 <!-- - Fix video replay speed -->
 <!-- - remove the comment above `main` after the asm was moved to another crate -->
 
