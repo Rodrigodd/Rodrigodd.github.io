@@ -359,19 +359,9 @@ SECTIONS {
         *(.data.*)
     } > SRAM AT> FLASH
 }
-
-
-/* declare some extra symbols so we can properly initialize SRAM at runtime */
-bss_start = ADDR(.bss);
-bss_end = bss_start + SIZEOF(.bss);
-
-data_start = ADDR(.data);
-data_end = data_start + SIZEOF(.data);
-
-rom_data_start = LOADADDR(.data);
 ``` 
 
-In the script we declare our two memory regions, declare the output sections and where they should be located. We also declare some extra symbols so we can initialize RAM at runtime later. To learn more about how linker scripts work, I recommend [this article by mcyoung][linker_script_blog], and check out the [ld documentation][ld_script] for details.
+In the script we declare our two memory regions, declare the output sections and where they should be located. To learn more about how linker scripts work, I recommend [this article by mcyoung][linker_script_blog], and check out the [ld documentation][ld_script] for details.
 
 [linker_script_blog]: https://mcyoung.xyz/2021/06/01/linker-script
 [ld_script]: https://sourceware.org/binutils/docs/ld/Scripts.html
@@ -476,7 +466,7 @@ For the PIC32CM6408PL10048 in particular, on reset it runs some initialization c
 
 [program-counter]: https://en.wikipedia.org/wiki/Program_counter
 [stack-pointer]: https://en.wikipedia.org/wiki/Stack_register
-[ARMv6-M Architecture Reference Manual]: https://support.arm.com/documentation/ddi0419/c/Application-Level-Architecture/Introduction/About-the-ARM-architecture-profiles/Instruction-Set-Architecture--ISA-
+[ARMv6-M Architecture Reference Manual]: https://support.arm.com/documentation/ddi0419/e
 
 So, our binary needs to have a vector table, correctly populated and positioned at the start of flash. We can update our linker script to do that:
 
@@ -570,7 +560,42 @@ The last thing we need to do is some runtime initialization. High-level language
 
 Because any Rust code already assumes that its runtime is initialized, we cannot use it to initialize the runtime. Nor any other high-level language for that matter. We need to use assembly code instead. Thankfully we can write assembly inside Rust itself by using `core::arch::asm!` and `core::arch::global_asm!`.
 
-We will replace the current `fn _start()` function with the following `global_asm!` call:
+First, we need to update the linker script to declare some symbols that mark the start and end of each section. I will also be using load (`ldr`) and store (`str`) instructions to initialize the sections in 4-byte chunks, and those instructions only allow aligned addresses, so we also need to ensure these sections are 4-byte aligned.
+
+The linker script then becomes:
+
+```linkerscript source="linker.ld@753129d"
+SECTIONS {
+    /* map zero-initialized data to SRAM, 4-byte aligned */
+    .bss : ALIGN(4) {
+        *(.bss)
+        *(.bss.*)
+        /* also align the end address of the section */
+        . = ALIGN(4);
+    } > SRAM
+
+    /* map initialized ram data to SRAM, but stored in FLASH, 4-byte aligned */
+    .data : ALIGN(4) {
+        *(.data)
+        *(.data.*)
+        /* also align the end address of the section */
+        . = ALIGN(4);
+    } > SRAM AT> FLASH
+
+    /* ... */
+}
+
+/* declare symbols for initializing SRAM at runtime */
+bss_start = ADDR(.bss);
+bss_end = bss_start + SIZEOF(.bss);
+
+data_start = ADDR(.data);
+data_end = data_start + SIZEOF(.data);
+
+load_data_start = LOADADDR(.data);
+```
+
+We then replace the existing `fn _start()` function with the following `global_asm!` call:
 
 ```rust source="src/main.rs@753129d"
 core::arch::global_asm! {
@@ -605,7 +630,7 @@ _start:
 /* copy .data from load address to RAM */
 .Lcopy_data:
     /* load pointers to the start and end of .data in FLASH and RAM */
-    ldr r0, =rom_data_start
+    ldr r0, =load_data_start
     ldr r1, =data_start
     ldr r2, =data_end
 
@@ -665,7 +690,7 @@ extern "C" fn main() {
 
 In the world of embedded software development, the equivalent of a Hello World program is a program that blinks an LED. You could also print a `Hello World` but you would need to have at least a serial interface working before that. Blinking an LED requires much less.
 
-My board includes an LED, named LED0, connected between pin PB02 of the microcontroller, and the MCU voltage source, with a 1k resistor in series. So, if we configure that pin to a low voltage level, the LED should conduct current and light up, and turn off on a high level.
+My board includes an LED, named LED0, connected between pin PB02 of the microcontroller, and the MCU voltage source, with a 1kΩ resistor in series. So, if we configure that pin to a low voltage level, the LED should conduct current and light up, and turn off on a high level.
 
 To control the pin voltage level this microcontroller has the PORT peripheral (see section 27 of the datasheet). It allows configuring how each pin of the microcontroller behaves.
 
@@ -808,7 +833,6 @@ Also, `probe-rs` installs a `cargo-flash` binary, so it allows us to build and f
 
 ```console
 $ cargo flash
-   Compiling pic32cm6408l10-hal v0.1.0
    Compiling embedded-rust-from-scratch v0.1.0
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.74s
      Finished in 2.42s
@@ -831,7 +855,7 @@ For our application we could create, for example, a function for turning our LED
 ```rust
 /// Set LED0 On or Off.
 ///
-/// # SAFETY
+/// # Safety
 ///
 /// This function is only valid to call if a concurrent
 /// access to DIR01 and OUT01 is not possible.
@@ -898,7 +922,7 @@ pub struct PORT(());
 impl PORT {
     /// Create a new `PORT`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called if no other instance of `PORT`
     /// exists.
@@ -1029,7 +1053,7 @@ pub struct PORT(());
 impl PORT {
     /// Create a new `PORT`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called if no other instance of `PORT` exists.
     pub unsafe fn steal() -> Self {
@@ -1087,8 +1111,8 @@ impl PORTGroup<'_> {
 
     pub fn write_out(&mut self, value: u32) {
         unsafe {
-            let dirset = &raw mut (*self.group).out;
-            dirset.write_volatile(value);
+            let out = &raw mut (*self.group).out;
+            out.write_volatile(value);
         }
     }
 
@@ -1162,19 +1186,19 @@ edition = "2024"
 We can then create our new crate, and add it as a dependency of the root crate:
 
 ```console
-$ cargo new pic32cm6408l10-hal --lib
-    Creating library `pic32cm6408l10-hal` package
-      Adding `pic32cm6408l10-hal` as member of workspace at `/home/rodrigodd/Projects/embedded-rust-from-scratch`
+$ cargo new pic32cm6408pl10-hal --lib
+    Creating library `pic32cm6408pl10-hal` package
+      Adding `pic32cm6408pl10-hal` as member of workspace at `/home/rodrigodd/Projects/embedded-rust-from-scratch`
 note: see more `Cargo.toml` keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
-$ cargo add --path ./pic32cm6408l10-hal
-      Adding pic32cm6408l10-hal (local) to dependencies
+$ cargo add --path ./pic32cm6408pl10-hal
+      Adding pic32cm6408pl10-hal (local) to dependencies
 ```
 
 Our `Cargo.toml` then becomes:
 
 ```toml source="Cargo.toml@1d85e26"
 [workspace]
-members = ["pic32cm6408l10-hal"]
+members = ["pic32cm6408pl10-hal"]
 
 [package]
 name = "embedded-rust-from-scratch"
@@ -1182,12 +1206,12 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-pic32cm6408l10-hal = { version = "0.1.0", path = "pic32cm6408l10-hal" }
+pic32cm6408pl10-hal = { version = "0.1.0", path = "pic32cm6408pl10-hal" }
 ```
 
 Here `hal` stands for hardware abstraction layer (HAL), a common term in embedded software. 
 
-Then we can move `port.rs` to `pic32cm6408l10-hal/src/`, and the `global_asm!` and `mod port` code from `src/main.rs` to `pic32cm6408l10-hal/src/lib.rs`. We also need to add `pub` to `mod port` and add `#![no_std]` at the top of `lib.rs`.
+Then we can move `port.rs` to `pic32cm6408pl10-hal/src/`, and the `global_asm!` and `mod port` code from `src/main.rs` to `pic32cm6408pl10-hal/src/lib.rs`. We also need to add `pub` to `mod port` and add `#![no_std]` at the top of `lib.rs`.
 
 At the end:
 
@@ -1196,7 +1220,7 @@ At the end:
 #![no_main]
 
 use core::panic::PanicInfo;
-use pic32cm6408l10_hal::port::{PORT, PortDirection, PortPin};
+use pic32cm6408pl10_hal::port::{PORT, PortDirection, PortPin};
 
 #[panic_handler]
 fn panic_handler(_: &PanicInfo) -> ! {
@@ -1242,7 +1266,7 @@ pub fn delay_1s() {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@1d85e26" collapse
+```rust source="pic32cm6408pl10-hal/src/lib.rs@1d85e26" collapse
 #![no_std]
 
 pub mod port;
@@ -1279,7 +1303,7 @@ _start:
 /* copy .data from load address to RAM */
 .Lcopy_data:
     /* load pointers to the start and end of .data in FLASH and RAM */
-    ldr r0, =rom_data_start
+    ldr r0, =load_data_start
     ldr r1, =data_start
     ldr r2, =data_end
 
@@ -1308,7 +1332,7 @@ _start:
 }
 ```
 
-Now any hardware abstraction we add in the future goes to the `pic32cm6408l10-hal` crate, and we can share this crate across projects. We could make it extra shareable by also moving the `linker.ld` linker script to the HAL crate, but that would require some extra setup (see the [cortex-m-rt] crate as reference). 
+Now any hardware abstraction we add in the future goes to the `pic32cm6408pl10-hal` crate, and we can share this crate across projects. We could make it extra shareable by also moving the `linker.ld` linker script to the HAL crate, but that would require some extra setup (see the [cortex-m-rt] crate as reference). 
 
 # Timer and Interrupts
 
@@ -1331,13 +1355,13 @@ It also has a calibration register that optionally contains a reference reload v
 
 Based on that we can already create an abstraction for SysTick:
 
-```rust source="pic32cm6408l10-hal/src/systick.rs@b5bff3c"
+```rust source="pic32cm6408pl10-hal/src/systick.rs@b5bff3c"
 /// Interface for the SysTick Peripheral.
 pub struct SysTick(());
 impl SysTick {
     /// Create a new `SysTick`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called if no other instance of `SysTick`
     /// exists.
@@ -1396,7 +1420,7 @@ impl SysTick {
 
     /// Write the Reload Value Register.
     ///
-    /// `value` should fit in 24-bit.
+    /// `value` should fit in 24 bits.
     pub fn write_reload_value(&mut self, value: u32) {
         unsafe {
             let reg = &raw mut (*self.ptr()).syst_rvr;
@@ -1461,7 +1485,7 @@ struct SysTickRegisterBlock {
 
 We can also create a `Peripherals` wrapper type over all peripherals of the HAL crate, so the application code needs to do only a single `unsafe` call, instead of one per peripheral:
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@b5bff3c"
+```rust source="pic32cm6408pl10-hal/src/lib.rs@b5bff3c"
 /// Interface for all Peripherals.
 pub struct Peripherals {
     pub port: PORT,
@@ -1470,7 +1494,7 @@ pub struct Peripherals {
 impl Peripherals {
     /// Create a new `Peripherals`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called once.
     pub unsafe fn steal() -> Self {
@@ -1523,7 +1547,7 @@ For that to work we need to implement the SysTick exception handler, otherwise o
 
 Previously we implemented only the initial stack pointer and the `Reset` exception handler, directly in the linker script. We can instead make an array in Rust with all exception handlers, put it in a special section, and then use the linker to put it in the correct place.
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@24dbb55"
+```rust source="pic32cm6408pl10-hal/src/lib.rs@24dbb55"
 // We declare an extern symbol for each exception handler
 unsafe extern "C" {
     // See Table B1-3 of "ARMv6-M Architecture Reference Manual"
@@ -1644,7 +1668,7 @@ Another thing to notice is that we are using `extern "C"` as the ABI of those fu
 
 The way it is now, the application code would need to implement all interrupt handlers, otherwise an "undefined symbol" error would happen on linking. To avoid that we can adjust our linker script to provide a fallback implementation. First we define that default handler in our HAL crate:
 
-```rust source="pic32cm6408l10-hal/src/lib.rs@24dbb55"
+```rust source="pic32cm6408pl10-hal/src/lib.rs@24dbb55"
 #[unsafe(export_name = "DefaultExceptionHandler")]
 unsafe extern "C" fn default_exception_handler() {}
 ```
@@ -1658,8 +1682,6 @@ PROVIDE(HardFault = DefaultExceptionHandler);
 PROVIDE(SVCall = DefaultExceptionHandler);
 PROVIDE(PendSV = DefaultExceptionHandler);
 PROVIDE(SysTick = DefaultExceptionHandler);
-PROVIDE(Interrupt01 = DefaultExceptionHandler);
-PROVIDE(Reserved = DefaultExceptionHandler);
 PROVIDE(SYSTEM = DefaultExceptionHandler);
 PROVIDE(WDT = DefaultExceptionHandler);
 PROVIDE(RTC = DefaultExceptionHandler);
@@ -1707,16 +1729,16 @@ Let's start by just reading the button using the PORT peripheral, before setting
 
 For that we need some extra methods in our `PORT` type:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@106764a"
+```rust source="pic32cm6408pl10-hal/src/port.rs@106764a"
 pub struct PortPinConfig {
-    // Enable peripheral multiplexer.
+    /// Enable peripheral multiplexer.
     pub peripheral_multiplexer: bool,
-    // Enable connection between the pin and the peripherals, including PORT
-    // itself.
+    /// Enable connection between the pin and the peripherals, including PORT
+    /// itself.
     pub input_buffer_enable: bool,
-    // Enable pull-up resistor. Pulls with ~20Kohm. Requires `OUT=1` to work.
+    /// Enable pull-up resistor. Pulls with ~20kΩ. Requires `OUT=1` to work.
     pub pull_enable: bool,
-    // Enable output driver slew rate limit.
+    /// Enable output driver slew rate limit.
     pub slew_rate_limit: bool,
 }
 
@@ -1762,7 +1784,10 @@ impl PORTGroup<'_> {
     }
 
     fn read_pin(&self, number: u8) -> bool {
-        unsafe { (*self.group).r#in & (1 << number) != 0 }
+        unsafe {
+            let reg = &raw const (*self.group).r#in;
+            reg.read_volatile() & (1 << number) != 0
+        }
     }
     // ...
 }
@@ -1839,12 +1864,12 @@ For interrupts to work we need to get a couple more peripherals working:
 
 Here is the code for each peripheral:
 
-```rust source="pic32cm6408l10-hal/src/mclk.rs@bf66724" collapse
+```rust source="pic32cm6408pl10-hal/src/mclk.rs@bf66724" collapse
 pub struct MCLK(());
 impl MCLK {
     /// Create a new `MCLK`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called if no other instance of `MCLK`
     /// exists.
@@ -1938,12 +1963,12 @@ pub enum MclkPeripheral {
 
 ```
 
-```rust source="pic32cm6408l10-hal/src/nvic.rs@bf66724" collapse
+```rust source="pic32cm6408pl10-hal/src/nvic.rs@bf66724" collapse
 pub struct NVIC(());
 impl NVIC {
     /// Create a new `NVIC`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called if no other instance of `NVIC`
     /// exists.
@@ -2017,12 +2042,12 @@ pub enum NvicInterrupt {
 }
 ```
 
-```rust source="pic32cm6408l10-hal/src/eic.rs@bf66724" collapse
+```rust source="pic32cm6408pl10-hal/src/eic.rs@bf66724" collapse
 pub struct EIC(());
 impl EIC {
     /// Create a new `EIC`.
     ///
-    /// # SAFETY
+    /// # Safety
     ///
     /// This method should only be called if no other instance of `EIC`
     /// exists.
@@ -2042,10 +2067,11 @@ impl EIC {
             let ctrla = &raw mut (*self.ptr()).ctrla;
             let syncbusy = &raw mut (*self.ptr()).syncbusy;
 
-            // wait for SYNCBUSY.ENABLE
-            while (syncbusy.read_volatile() & (1u32 << 1)) != 0 {}
-            // Enable the EIC
+            // Enable or disable the EIC
             ctrla.write_volatile((enable as u8) << 1);
+            // wait for SYNCBUSY.ENABLE, so enable-protected registers (like
+            // CONFIG) are only written after the EIC is actually disabled.
+            while (syncbusy.read_volatile() & (1u32 << 1)) != 0 {}
         }
     }
 
@@ -2073,7 +2099,7 @@ impl EIC {
         unsafe {
             let config0 = &raw mut (*self.ptr()).config0;
 
-            // configure pin-sensing.
+            // read pin-sensing configuration.
             let idx = extint as usize / 8;
             let offset = (extint % 8) * 4;
             let reg = config0.add(idx);
@@ -2151,7 +2177,7 @@ impl TryFrom<u8> for EicSensing {
 
 And our new `PORT` API for configuring the pin matrix:
 
-```rust source="pic32cm6408l10-hal/src/port.rs@bf66724" collapse
+```rust source="pic32cm6408pl10-hal/src/port.rs@bf66724" collapse
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PortPin {
     group: PortGroup,
@@ -2210,7 +2236,7 @@ fn config_sw0_interrupt(
     eic: &mut EIC,
     nvic: &mut NVIC,
 ) {
-    // config SW0 as pull-up input, connected to EXTIN[3].
+    // config SW0 as pull-up input, connected to EXTINT[3].
     port.set_pin_direction(SW0, PortDirection::Input);
     port.set_pin_mux(SW0, 0);
     port.set_pin_config(
@@ -2326,21 +2352,25 @@ instructions `mrs` (move to register from special register), `msr` (move to
 special register from register), or `cpsie`/`cpsid` (change processor state:
 interrupt enable/disable) to access it. So naturally we use assembly for it.
 
-To make things safer, we will encapsulate this mechanism inside a `critical_section` function that disables the interrupts, runs the given closure, then enables the interrupts again before returning. I also created a `CriticalSection` token, that is only available inside the `critical_section`, and a `Mutex` type that only gives access to its content when an exclusive reference to the `CriticalSection` token is provided.
+To make things safer, we will encapsulate this mechanism inside a `critical_section` function that disables the interrupts, runs the given closure, then enables the interrupts again before returning. I also created a `CriticalSection` type, which is a unique token only available inside the `critical_section`, and a `Mutex` type that only gives access to its content when an exclusive reference to the `CriticalSection` token is provided.
 
-I also use the special register IPSR to check if we are not in the NMI or HardFault
-exception handlers, so they don't break our code invariants.
+We use the special register IPSR to check if we are not in the NMI or HardFault
+exception handlers, so they don't break our code invariants. And we read PRIMASK
+to check if the interrupts are not already disabled, otherwise the code may
+re-enable the interrupts or create a second `CriticalSection` while inside another
+critical section. In both cases the code `panic!`s, diverting the execution to
+the `panic_handler` we declared at the start of the post.
 
 The abstraction becomes like this:
 
-```rust source="pic32cm6408l10-hal/src/critical_section.rs@541ace4" collapse
+```rust source="pic32cm6408pl10-hal/src/critical_section.rs@541ace4" collapse
 use core::{arch::asm, cell::UnsafeCell};
 
 /// A mutual exclusion type, that only allows getting access to its internal
 /// value within a critical section.
 pub struct Mutex<T> {
-    // We cannot get a `&mut T` from inside of a `&Wrapper<T> unless we
-    // use the special `UnsafeCell` type.
+    // It is unsound to get a `&mut T` from a `&Wrapper<T>` unless we use the
+    // special `UnsafeCell` type.
     inner: UnsafeCell<T>,
 }
 unsafe impl<T: Send> Sync for Mutex<T> {}
@@ -2364,29 +2394,28 @@ pub struct CriticalSection(());
 /// Runs the closure `f` in a critical section. This runs `f` with an elevated
 /// priority of 0, preventing concurrency with other execution contexts.
 ///
-/// # Panic
+/// # Panics
 ///
-/// Panics if called within a NMI (priority -2) or a HardFault (priority -1)
-/// exception handlers.
+/// Panics if called within an NMI (priority -2) or a HardFault (priority -1)
+/// exception handler, or if interrupts are already disabled (for example, when
+/// called recursively).
 pub fn critical_section<T>(f: impl FnOnce(&mut CriticalSection) -> T) -> T {
     if is_negative_priority() {
         panic!("critical_section cannot be called within NMI or HardFault");
     }
 
-    let mut token = CriticalSection(());
-
-    // Handle critical_section being called recursively.
     if is_interrupts_disabled() {
-        f(&mut token)
-    } else {
-        disable_interrupts();
-
-        let value = f(&mut token);
-
-        enable_interrupts();
-
-        value
+        panic!("critical_section cannot be called recursively");
     }
+
+    disable_interrupts();
+
+    let mut token = CriticalSection(());
+    let value = f(&mut token);
+
+    enable_interrupts();
+
+    value
 }
 
 /// Returns true if currently executing the NMI (priority -2) or HardFault
