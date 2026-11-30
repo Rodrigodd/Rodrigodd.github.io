@@ -1,13 +1,20 @@
 //! Links from code blocks to the reference code of a post.
 //!
 //! A post can point to a git repository in its front matter (`source:
-//! code/embedded-rust-from-scratch`, usually a submodule), and its code blocks
-//! can name the file they come from, at an optional commit or tag:
+//! code/embedded-rust-from-scratch`, usually a submodule), optionally at the
+//! revision that the post refers to (`source: code/...@main`, a branch, tag or
+//! commit; the checked out `HEAD` by default). Its code blocks can name the
+//! file they come from, at an optional commit:
 //!
 //! ````markdown
-//! ```rust source="src/main.rs@cfbae0a"
+//! ```rust source="src/main.rs@Blinking an LED"
 //! ```
 //! ````
+//!
+//! The commit is named by its subject (the first line of its message), and is
+//! looked up in the history of the post's revision, so the post keeps working
+//! when that history is rewritten. Anything else git understands (a hash, a
+//! tag) also works. Code blocks without a commit use the post's revision.
 //!
 //! The code block gets a header with the file path, linking to the file on
 //! GitHub, at the lines that the snippet was found at (see [`find_lines`]), or
@@ -29,23 +36,41 @@ pub struct Repo {
     dir: PathBuf,
     /// e.g. `https://github.com/Rodrigodd/embedded-rust-from-scratch`
     url: String,
-    /// The checked out commit, used by code blocks that don't name one.
+    /// The commit of the post's revision, used by code blocks that don't name
+    /// one.
     head: String,
-    commits: RefCell<HashMap<String, Option<String>>>,
+    /// The commits in the history of `head`, by subject.
+    subjects: HashMap<String, Vec<String>>,
+    commits: RefCell<HashMap<String, Result<String, String>>>,
     files: RefCell<HashMap<(String, String), Option<String>>>,
 }
 
 impl Repo {
-    pub fn open(dir: &Path) -> Result<Repo> {
+    /// Open the repository at `dir`, with the code at revision `rev` (or
+    /// `HEAD`).
+    pub fn open(dir: &Path, rev: Option<&str>) -> Result<Repo> {
         let open = || -> Result<Repo> {
             let remote = git(dir, &["remote", "get-url", "origin"])?;
             let url = github_url(remote.trim())
                 .ok_or_else(|| anyhow!("remote {:?} is not on GitHub", remote.trim()))?;
-            let head = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
+            let rev = rev.unwrap_or("HEAD");
+            let head = rev_parse(dir, rev).ok_or_else(|| {
+                anyhow!("unknown revision `{rev}` (in the `source` of the front matter)")
+            })?;
+            let mut subjects: HashMap<String, Vec<String>> = HashMap::new();
+            for line in git(dir, &["log", "--format=%H%x00%s", &head])?.lines() {
+                if let Some((hash, subject)) = line.split_once('\0') {
+                    subjects
+                        .entry(subject.to_string())
+                        .or_default()
+                        .push(hash.to_string());
+                }
+            }
             Ok(Repo {
                 dir: dir.to_path_buf(),
                 url,
                 head,
+                subjects,
                 commits: RefCell::default(),
                 files: RefCell::default(),
             })
@@ -59,19 +84,31 @@ impl Repo {
         })
     }
 
-    /// The full hash of the commit that `rev` names.
-    fn commit(&self, rev: Option<&str>) -> Option<String> {
+    /// The full hash of the commit that `rev` names: the subject of a commit
+    /// in the history of the post's revision, or anything `git rev-parse`
+    /// understands. On failure, returns why.
+    fn commit(&self, rev: Option<&str>) -> Result<String, String> {
         let Some(rev) = rev else {
-            return Some(self.head.clone());
+            return Ok(self.head.clone());
         };
         self.commits
             .borrow_mut()
             .entry(rev.to_string())
-            .or_insert_with(|| {
-                let spec = format!("{rev}^{{commit}}");
-                git(&self.dir, &["rev-parse", "--verify", "--quiet", &spec])
-                    .ok()
-                    .map(|s| s.trim().to_string())
+            .or_insert_with(|| match self.subjects.get(rev).map(Vec::as_slice) {
+                Some([hash]) => Ok(hash.clone()),
+                Some(hashes) => Err(format!(
+                    "{} commits in the history of {} have this subject",
+                    hashes.len(),
+                    &self.head[..10]
+                )),
+                None => rev_parse(&self.dir, rev).ok_or_else(|| {
+                    format!(
+                        "no commit with this subject in the history of {}, \
+                         and not a revision of {}",
+                        &self.head[..10],
+                        self.dir.display()
+                    )
+                }),
             })
             .clone()
     }
@@ -84,6 +121,14 @@ impl Repo {
             .or_insert_with(|| git(&self.dir, &["show", &format!("{commit}:{path}")]).ok())
             .clone()
     }
+}
+
+/// The full hash of the commit that `rev` names, if any.
+fn rev_parse(dir: &Path, rev: &str) -> Option<String> {
+    let spec = format!("{rev}^{{commit}}");
+    git(dir, &["rev-parse", "--verify", "--quiet", &spec])
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -162,7 +207,7 @@ impl Origin<'_> {
 
 /// A code block with a `source` attribute.
 pub struct Block<'a> {
-    /// The value of `source`, e.g. `src/main.rs@cfbae0a`.
+    /// The value of `source`, e.g. `src/main.rs@Blinking an LED`.
     pub source: &'a str,
     /// The value of `lines`, e.g. `10-25`.
     pub lines: Option<&'a str>,
@@ -185,7 +230,8 @@ pub fn resolve(
     origin: Option<&Origin>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Header {
-    let (path, rev) = match block.source.rsplit_once('@') {
+    // The path comes first, as a commit subject is more likely to have an `@`.
+    let (path, rev) = match block.source.split_once('@') {
         Some((path, rev)) => (path, Some(rev)),
         None => (block.source, None),
     };
@@ -211,15 +257,15 @@ pub fn resolve(
         );
         return header(None);
     };
-    let Some(commit) = repo.commit(rev) else {
-        warn(
-            &format!("unknown revision `{}`", rev.unwrap_or_default()),
-            vec![(
-                source_span(),
-                format!("not found in {}", repo.dir.display()),
-            )],
-        );
-        return header(None);
+    let commit = match repo.commit(rev) {
+        Ok(commit) => commit,
+        Err(why) => {
+            warn(
+                &format!("unknown revision `{}`", rev.unwrap_or_default()),
+                vec![(source_span(), why)],
+            );
+            return header(None);
+        }
     };
     let blob = format!("{}/blob/{commit}/{path}", repo.url);
 

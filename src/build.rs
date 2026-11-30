@@ -220,7 +220,7 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
             let repo = post
                 .source_repo
                 .as_ref()
-                .map(|dir| Repo::open(&root.join(dir)))
+                .map(|dir| Repo::open(&root.join(dir), post.code_rev.as_deref()))
                 .transpose()?;
             let sources = CodeSources {
                 repo: repo.as_ref(),

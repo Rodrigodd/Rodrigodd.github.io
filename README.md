@@ -35,9 +35,12 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
   end up away from their reference; see `src/footnotes.rs`.
 - `code/`: reference code of posts, as git submodules (clone with
   `--recurse-submodules`, or run `git submodule update --init`). A post points
-  to one with `source: code/<repo>` in its front matter, and a code block names
-  the file it comes from, at an optional commit or tag, with
-  ```` ```rust source="src/main.rs@cfbae0a" ````. The block gets a header with
+  to one with `source: code/<repo>` in its front matter (optionally at a
+  revision, `source: code/<repo>@main`; `HEAD` by default), and a code block names
+  the file it comes from, at an optional commit, with
+  ```` ```rust source="src/main.rs@Blinking an LED" ````. The commit is named by
+  its subject, looked up in the history of that revision, so rewriting
+  that history doesn't break the post (a hash or tag also works). The block gets a header with
   the path, linking to the file on GitHub at the lines the snippet was found at
   (or at `lines="10-25"`). A warning is printed if the file or snippet isn't
   found; see `src/code_source.rs` for how snippets are matched.

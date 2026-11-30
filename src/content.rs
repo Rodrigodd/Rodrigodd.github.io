@@ -15,8 +15,10 @@ pub struct FrontMatter {
     pub layout: Option<String>,
     pub permalink: Option<String>,
     /// A git repository with the reference code of a post, relative to the
-    /// site root, that code blocks can link to (see `code_source.rs`).
-    pub source: Option<PathBuf>,
+    /// site root, that code blocks can link to (see `code_source.rs`). It can
+    /// end with `@<rev>`, the revision (a branch, tag or commit) that the code
+    /// blocks refer to, `HEAD` by default; e.g. `code/repo@main`.
+    pub source: Option<String>,
     /// Where footnotes are rendered (see [`Footnotes`]), e.g. `sidenote, fold`.
     pub footnotes: Option<String>,
 }
@@ -65,6 +67,8 @@ pub struct Post {
     pub url: String,
     pub markdown: String,
     pub source_repo: Option<PathBuf>,
+    /// The revision of `source_repo` that code blocks refer to.
+    pub code_rev: Option<String>,
     pub footnotes: Footnotes,
     pub path: PathBuf,
     /// The whole file, front matter included.
@@ -146,6 +150,11 @@ fn load_post(path: &Path) -> Result<Post> {
     // uses the date from the front matter, not from the file name.
     let url = format!("/{}/{}.html", date.format("%Y/%m/%d"), slug);
     let footnotes = fm.footnotes.as_deref().map(Footnotes::parse).transpose()?;
+    let (source_repo, code_rev) = match fm.source.as_deref().map(|s| s.split_once('@')) {
+        None => (None, None),
+        Some(None) => (fm.source.map(PathBuf::from), None),
+        Some(Some((dir, rev))) => (Some(PathBuf::from(dir)), Some(rev.to_string())),
+    };
     let body_offset = body.as_ptr() as usize - text.as_ptr() as usize;
     Ok(Post {
         name,
@@ -154,7 +163,8 @@ fn load_post(path: &Path) -> Result<Post> {
         modified_date,
         url,
         markdown: body.to_string(),
-        source_repo: fm.source,
+        source_repo,
+        code_rev,
         footnotes: footnotes.unwrap_or_default(),
         path: path.to_path_buf(),
         body_offset,
