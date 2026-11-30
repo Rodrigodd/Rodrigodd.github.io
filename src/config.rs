@@ -22,6 +22,11 @@ pub struct Config {
     pub header_links: Vec<HeaderLink>,
     #[serde(default)]
     pub social_links: Vec<SocialLink>,
+    /// The directory that `console` code blocks show their repository in:
+    /// the temporary checkout they run in is replaced with
+    /// `<console_projects_dir>/<repository name>` in their output (see
+    /// `run_console.rs`).
+    pub console_projects_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

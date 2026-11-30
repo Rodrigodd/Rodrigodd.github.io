@@ -84,10 +84,15 @@ impl Repo {
         })
     }
 
+    /// The directory of the repository.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The full hash of the commit that `rev` names: the subject of a commit
     /// in the history of the post's revision, or anything `git rev-parse`
     /// understands. On failure, returns why.
-    fn commit(&self, rev: Option<&str>) -> Result<String, String> {
+    pub fn commit(&self, rev: Option<&str>) -> Result<String, String> {
         let Some(rev) = rev else {
             return Ok(self.head.clone());
         };

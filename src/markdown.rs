@@ -15,6 +15,7 @@ use crate::content::Footnotes;
 use crate::diagnostic::Diagnostic;
 use crate::footnotes;
 use crate::highlight::{escape_html, highlight};
+use crate::run_console;
 
 /// Resolves a link to another Markdown file (e.g. `2022-10-16-bf_compiler-part1.md`)
 /// into its URL.
@@ -130,15 +131,25 @@ pub fn render(
 ///   its full height. The button is a `label` wrapping a hidden checkbox, so
 ///   it works without JavaScript. Like the header, it is inside the `pre`, so
 ///   it scrolls horizontally with the code (see `sass/main.scss`).
+///
+/// In `console` blocks, hidden commands (`# $ cmd`, see `run_console.rs`) are
+/// removed, and `source` names the directory the commands run in, so it
+/// doesn't add a header.
 fn render_code_block(node: &AstNode, sources: &CodeSources, diagnostics: &mut Vec<Diagnostic>) {
     let mut data = node.data_mut();
     let fence_line = data.sourcepos.start.line;
+    let NodeValue::CodeBlock(block) = &mut data.value else {
+        return;
+    };
+    if parse_info(&block.info).0 == "console" {
+        block.literal = run_console::strip_hidden(&block.literal);
+    }
     let NodeValue::CodeBlock(block) = &data.value else {
         return;
     };
     let (lang, attrs) = parse_info(&block.info);
     let attr = |name: &str| attrs.iter().find(|(k, _)| *k == name).map(|(_, v)| *v);
-    let source = attr("source");
+    let source = attr("source").filter(|_| lang != "console");
     let collapse = attr("collapse").is_some();
     if source.is_none() && !collapse {
         return;
@@ -200,7 +211,7 @@ fn render_code_block(node: &AstNode, sources: &CodeSources, diagnostics: &mut Ve
 /// Split the info string of a code block into its language and its
 /// attributes, e.g. `rust source="src/main.rs" lines=1-3 collapse`. An
 /// attribute without a value, like `collapse`, has an empty value.
-fn parse_info(info: &str) -> (&str, Vec<(&str, &str)>) {
+pub fn parse_info(info: &str) -> (&str, Vec<(&str, &str)>) {
     let info = info.trim();
     let (lang, mut rest) = info.split_once(char::is_whitespace).unwrap_or((info, ""));
     let mut attrs = Vec::new();

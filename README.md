@@ -45,6 +45,14 @@ To only build the site into `_site/`, run `cargo run --release -- build`.
   (or at `lines="10-25"`). A warning is printed if the file or snippet isn't
   found; see `src/code_source.rs` for how snippets are matched.
 
+  A `console` block with ```` ```console source="<dir>@<commit>" ```` can be
+  regenerated with `cargo run -- console posts/<post>.md` (`--check` to only
+  report changes, `--line <n>` for a single block): its `$ ` commands run with
+  `sh` in `<dir>` of a temporary checkout of the commit, and their output
+  replaces the lines after them. Hidden commands, like a build before
+  `readelf`, are written as `# $ cmd`: they run, but are not rendered. See
+  `src/run_console.rs`.
+
   A long code block can be collapsed with ```` ```rust collapse ````: it is
   shown with a limited height, scrolling vertically, and a button below it
   expands it.

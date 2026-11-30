@@ -129,7 +129,7 @@ pub fn load_posts(dir: &Path) -> Result<Vec<Post>> {
     Ok(posts)
 }
 
-fn load_post(path: &Path) -> Result<Post> {
+pub fn load_post(path: &Path) -> Result<Post> {
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
     // The slug is the file name without the `YYYY-MM-DD-` prefix.
     let slug = name
