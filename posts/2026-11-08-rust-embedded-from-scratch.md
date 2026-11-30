@@ -93,10 +93,11 @@ With this we should have an ELF file in `target/thumbv6m-none-eabi/debug/embedde
 
 First with `readelf`, with `h` for the ELF header, and `A` for parsing architecture specific sections:
 
-```console
+```console source=".@Compiling code to ARMv6-M Thumb"
+# $ cargo build --target thumbv6m-none-eabi
 $ readelf -hA target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 ELF Header:
-  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 
+  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00
   Class:                             ELF32
   Data:                              2's complement, little endian
   Version:                           1 (current)
@@ -107,7 +108,7 @@ ELF Header:
   Version:                           0x1
   Entry point address:               0x200e5
   Start of program headers:          52 (bytes into file)
-  Start of section headers:          3492 (bytes into file)
+  Start of section headers:          3512 (bytes into file)
   Flags:                             0x5000200, Version5 EABI, soft-float ABI
   Size of this header:               52 (bytes)
   Size of program headers:           32 (bytes)
@@ -149,7 +150,8 @@ $ cargo install cargo-binutils
 
 Then we can, for example, check the machine code generated for our `_start` function:
 
-```console
+```console source=".@Compiling code to ARMv6-M Thumb"
+# $ cargo build --target thumbv6m-none-eabi
 $ cargo objdump --target thumbv6m-none-eabi -- --disassemble=_start
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.01s
 
@@ -229,9 +231,10 @@ Here I just added a mutable static buffer, made entirely out of zeros, and a mut
 
 We can then compile our new executable, and use `readelf -Sls` (`S` to show sections, `l` for program headers/segments and `s` for symbols) to see how the linker has laid out the sections:
 
-```console
+```console source=".@add data sections to executable"
+# $ cargo build --target thumbv6m-none-eabi
 $ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
-There are 18 section headers, starting at offset 0xe94:
+There are 18 section headers, starting at offset 0xea8:
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
@@ -245,14 +248,14 @@ Section Headers:
   [ 7] .debug_info       PROGBITS        00000000 000263 0004a8 00      0   0  1
   [ 8] .debug_aranges    PROGBITS        00000000 00070b 000038 00      0   0  1
   [ 9] .debug_ranges     PROGBITS        00000000 000743 000018 00      0   0  1
-  [10] .debug_str        PROGBITS        00000000 00075b 00048a 01  MS  0   0  1
-  [11] .comment          PROGBITS        00000000 000be5 00008c 01  MS  0   0  1
-  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 000c71 000034 00      0   0  1
-  [13] .debug_frame      PROGBITS        00000000 000ca8 00004c 00      0   0  4
-  [14] .debug_line       PROGBITS        00000000 000cf4 000053 00      0   0  1
-  [15] .symtab           SYMTAB          00000000 000d48 000060 10     17   3  4
-  [16] .shstrtab         STRTAB          00000000 000da8 0000b3 00      0   0  1
-  [17] .strtab           STRTAB          00000000 000e5b 000036 00      0   0  1
+  [10] .debug_str        PROGBITS        00000000 00075b 00049e 01  MS  0   0  1
+  [11] .comment          PROGBITS        00000000 000bf9 00008c 01  MS  0   0  1
+  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 000c85 000034 00      0   0  1
+  [13] .debug_frame      PROGBITS        00000000 000cbc 00004c 00      0   0  4
+  [14] .debug_line       PROGBITS        00000000 000d08 000053 00      0   0  1
+  [15] .symtab           SYMTAB          00000000 000d5c 000060 10     17   3  4
+  [16] .shstrtab         STRTAB          00000000 000dbc 0000b3 00      0   0  1
+  [17] .strtab           STRTAB          00000000 000e6f 000036 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),
@@ -383,9 +386,10 @@ Running `cargo clean && cargo build`[^cargo-clean] and then inspecting the gener
 
 [^cargo-clean]: `cargo` does not detect changes to the linker script itself, so run `cargo clean` to make sure.
 
-```console
+```console source=".@Configuring the Linker"
+# $ cargo build
 $ readelf -Sls target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
-There are 18 section headers, starting at offset 0x20efc:
+There are 18 section headers, starting at offset 0x20e8c:
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
@@ -399,14 +403,14 @@ Section Headers:
   [ 7] .debug_info       PROGBITS        00000000 020247 0004a8 00      0   0  1
   [ 8] .debug_aranges    PROGBITS        00000000 0206ef 000038 00      0   0  1
   [ 9] .debug_ranges     PROGBITS        00000000 020727 000018 00      0   0  1
-  [10] .debug_str        PROGBITS        00000000 02073f 00048a 01  MS  0   0  1
-  [11] .comment          PROGBITS        00000000 020bc9 00008c 01  MS  0   0  1
-  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 020c55 000034 00      0   0  1
-  [13] .debug_frame      PROGBITS        00000000 020c8c 00004c 00      0   0  4
-  [14] .debug_line       PROGBITS        00000000 020cd8 000053 00      0   0  1
-  [15] .symtab           SYMTAB          00000000 020d2c 0000b0 10     17   3  4
-  [16] .shstrtab         STRTAB          00000000 020ddc 0000b3 00      0   0  1
-  [17] .strtab           STRTAB          00000000 020e8f 00006b 00      0   0  1
+  [10] .debug_str        PROGBITS        00000000 02073f 00049e 01  MS  0   0  1
+  [11] .comment          PROGBITS        00000000 020bdd 00008c 01  MS  0   0  1
+  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 020c69 000034 00      0   0  1
+  [13] .debug_frame      PROGBITS        00000000 020ca0 00004c 00      0   0  4
+  [14] .debug_line       PROGBITS        00000000 020cec 000053 00      0   0  1
+  [15] .symtab           SYMTAB          00000000 020d40 000060 10     17   3  4
+  [16] .shstrtab         STRTAB          00000000 020da0 0000b3 00      0   0  1
+  [17] .strtab           STRTAB          00000000 020e53 000036 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),
@@ -435,7 +439,7 @@ Program Headers:
    04
    05     .ARM.exidx
 
-Symbol table '.symtab' contains 11 entries:
+Symbol table '.symtab' contains 6 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
      0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
      1: 00000000     0 FILE    LOCAL  DEFAULT  ABS d5qcrjykt479b5r4[...]
@@ -443,11 +447,6 @@ Symbol table '.symtab' contains 11 entries:
      3: 20000100     8 OBJECT  GLOBAL DEFAULT    5 STRING_PTR
      4: 20000000   256 OBJECT  GLOBAL DEFAULT    4 ZEROS
      5: 0c000001     8 FUNC    GLOBAL DEFAULT    1 _start
-     6: 20000000     0 NOTYPE  GLOBAL DEFAULT    4 bss_start
-     7: 20000100     0 NOTYPE  GLOBAL DEFAULT    5 data_start
-     8: 20000100     0 NOTYPE  GLOBAL DEFAULT    4 bss_end
-     9: 20000108     0 NOTYPE  GLOBAL DEFAULT    5 data_end
-    10: 0c000028     0 NOTYPE  GLOBAL DEFAULT  ABS rom_data_start
 ```
 
 We can now see that `.text` is at address 0x0C000000, `.rodata` at 0x0C000008, `.bss` at 0x20000000 and `.data` at 0x20000100, as we expected.
@@ -470,7 +469,7 @@ For the PIC32CM6408PL10048 in particular, on reset it runs some initialization c
 
 So, our binary needs to have a vector table, correctly populated and positioned at the start of flash. We can update our linker script to do that:
 
-```linkerscript source="linker.ld@Runtime initialization"
+```linkerscript source="linker.ld@Runtime initialization: vector table"
 /* then we declare our output sections, what input sections they should contain,
  * and where they should be located in memory. */
 SECTIONS {
@@ -494,48 +493,46 @@ SECTIONS {
 
 If we rebuild the ELF file and inspect it with `readelf` (`-x .vector_table` to dump its content):
 
-```console
+```console source=".@Runtime initialization: vector table"
+# $ cargo build
 $ readelf -Ss -x .vector_table target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
-There are 18 section headers, starting at offset 0x10e2c:
+There are 19 section headers, starting at offset 0x20e98:
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 0]                   NULL            00000000 000000 000000 00      0   0  0
   [ 1] .vector_table     PROGBITS        0c000000 010000 0000c0 00   A  0   0  1
   [ 2] .text             PROGBITS        0c0000c0 0100c0 000008 00  AX  0   0  2
-  [ 3] .ARM.exidx        ARM_EXIDX       0c0000c8 0100c8 000010 00  AL  2   0  4
-  [ 4] .bss              NOBITS          20000000 0100d8 000000 00  WA  0   0  1
-  [ 5] .data             PROGBITS        20000000 0100d8 000000 00  WA  0   0  1
-  [ 6] .debug_abbrev     PROGBITS        00000000 0100d8 000120 00      0   0  1
-  [ 7] .debug_info       PROGBITS        00000000 0101f8 000476 00      0   0  1
-  [ 8] .debug_aranges    PROGBITS        00000000 01066e 000028 00      0   0  1
-  [ 9] .debug_ranges     PROGBITS        00000000 010696 000018 00      0   0  1
-  [10] .debug_str        PROGBITS        00000000 0106ae 000478 01  MS  0   0  1
-  [11] .comment          PROGBITS        00000000 010b26 00008b 01  MS  0   0  1
-  [12] .ARM.attributes   ARM_ATTRIBUTES  00000000 010bb1 000034 00      0   0  1
-  [13] .debug_frame      PROGBITS        00000000 010be8 00004c 00      0   0  4
-  [14] .debug_line       PROGBITS        00000000 010c34 000051 00      0   0  1
-  [15] .symtab           SYMTAB          00000000 010c88 000090 10     17   3  4
-  [16] .shstrtab         STRTAB          00000000 010d18 0000b9 00      0   0  1
-  [17] .strtab           STRTAB          00000000 010dd1 00005a 00      0   0  1
+  [ 3] .rodata           PROGBITS        0c0000c8 0100c8 000010 10  AM  0   0  1
+  [ 4] .ARM.exidx        ARM_EXIDX       0c0000d8 0100d8 000010 00  AL  2   0  4
+  [ 5] .bss              NOBITS          20000000 020000 000100 00 WAR  0   0  1
+  [ 6] .data             PROGBITS        20000100 020100 000008 00 WAR  0   0  4
+  [ 7] .debug_abbrev     PROGBITS        00000000 020108 00013f 00      0   0  1
+  [ 8] .debug_info       PROGBITS        00000000 020247 0004a8 00      0   0  1
+  [ 9] .debug_aranges    PROGBITS        00000000 0206ef 000038 00      0   0  1
+  [10] .debug_ranges     PROGBITS        00000000 020727 000018 00      0   0  1
+  [11] .debug_str        PROGBITS        00000000 02073f 00049e 01  MS  0   0  1
+  [12] .comment          PROGBITS        00000000 020bdd 00008c 01  MS  0   0  1
+  [13] .ARM.attributes   ARM_ATTRIBUTES  00000000 020c69 000034 00      0   0  1
+  [14] .debug_frame      PROGBITS        00000000 020ca0 00004c 00      0   0  4
+  [15] .debug_line       PROGBITS        00000000 020cec 000053 00      0   0  1
+  [16] .symtab           SYMTAB          00000000 020d40 000060 10     18   3  4
+  [17] .shstrtab         STRTAB          00000000 020da0 0000c1 00      0   0  1
+  [18] .strtab           STRTAB          00000000 020e61 000036 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),
   C (compressed), x (unknown), o (OS specific), E (exclude),
-  D (mbind), y (purecode), p (processor specific)
+  R (retain), D (mbind), y (purecode), p (processor specific)
 
-Symbol table '.symtab' contains 9 entries:
+Symbol table '.symtab' contains 6 entries:
    Num:    Value  Size Type    Bind   Vis      Ndx Name
      0: 00000000     0 NOTYPE  LOCAL  DEFAULT  UND
-     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS c5eqynnl0etwyj3s[...]
+     1: 00000000     0 FILE    LOCAL  DEFAULT  ABS d5qcrjykt479b5r4[...]
      2: 0c0000c0     0 NOTYPE  LOCAL  DEFAULT    2 $t
-     3: 0c0000c1     8 FUNC    GLOBAL DEFAULT    2 _start
-     4: 20000000     0 NOTYPE  GLOBAL DEFAULT    4 bss_start
-     5: 20000000     0 NOTYPE  GLOBAL DEFAULT    5 data_start
-     6: 20000000     0 NOTYPE  GLOBAL DEFAULT    4 bss_end
-     7: 20000000     0 NOTYPE  GLOBAL DEFAULT    5 data_end
-     8: 0c0000d8     0 NOTYPE  GLOBAL DEFAULT  ABS rom_data_start
-
+     3: 20000100     8 OBJECT  GLOBAL DEFAULT    6 STRING_PTR
+     4: 20000000   256 OBJECT  GLOBAL DEFAULT    5 ZEROS
+     5: 0c0000c1     8 FUNC    GLOBAL DEFAULT    2 _start
 
 Hex dump of section '.vector_table':
   0x0c000000 00200020 c100000c 00000000 00000000 . . ............
@@ -1185,7 +1182,8 @@ edition = "2024"
 
 We can then create our new crate, and add it as a dependency of the root crate:
 
-```console
+```console source=".@chore: add .editorconfig and .rustfmt.toml"
+# $ sed -i '1i [workspace]\n' Cargo.toml
 $ cargo new pic32cm6408pl10-hal --lib
     Creating library `pic32cm6408pl10-hal` package
       Adding `pic32cm6408pl10-hal` as member of workspace at `/home/rodrigodd/Projects/embedded-rust-from-scratch`
