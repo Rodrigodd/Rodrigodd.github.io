@@ -10,7 +10,6 @@ footnotes: fold
 <!-- - Make the repository public -->
 <!-- - Add syntax highlight to Rust inline assembly -->
 <!-- - Highlight inline code based on previous code block -->
-<!-- - Fix video replay speed -->
 
 I recently got a small ARM-based microcontroller, and I thought it would be a good opportunity to learn the fundamentals of ARM-based microcontrollers at a deeper level, and also how to write Rust code (or any code even) for them.
 
