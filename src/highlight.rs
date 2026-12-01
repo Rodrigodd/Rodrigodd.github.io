@@ -2,13 +2,15 @@
 //!
 //! Languages are enabled by the `lang-*` features of arborium in Cargo.toml.
 //! Languages that arborium doesn't ship may have a vendored tree-sitter grammar
-//! in `grammars/` (registered here, like `linkerscript.rs`), or a hand-written
+//! in `grammars/` (registered here, like `linkerscript.rs`), or a built-in
+//! grammar with extra queries (like `rust.rs`, for inline assembly), or a hand-written
 //! highlighter in `fallback.rs` (like `console.rs`, for terminal sessions);
 //! code in other languages is rendered as plain text.
 
 mod console;
 mod fallback;
 mod linkerscript;
+mod rust;
 mod tokens;
 
 use std::sync::{Arc, LazyLock, Mutex};
@@ -24,6 +26,8 @@ static HIGHLIGHTER: LazyLock<Mutex<Highlighter>> = LazyLock::new(|| {
     for name in linkerscript::NAMES {
         store.insert(*name, grammar.clone());
     }
+    let rust = rust::grammar().expect("compiling rust grammar");
+    store.insert("rust", Arc::new(rust));
     Mutex::new(Highlighter::with_store(store))
 });
 
