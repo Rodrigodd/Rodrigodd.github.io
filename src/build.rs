@@ -175,6 +175,8 @@ pub struct BuildOptions<'a> {
     /// HTML injected at the end of every page, used by the dev server for
     /// live reload.
     pub dev_script: Option<&'a str>,
+    /// Whether to minify the generated CSS.
+    pub minify: bool,
 }
 
 pub struct BuildOutput {
@@ -188,6 +190,7 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
         root,
         out,
         dev_script,
+        minify,
     } = options;
     let mut diagnostics = Vec::new();
     let config = Config::load(&root.join("site.toml"))?;
@@ -247,13 +250,24 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
     std::fs::create_dir_all(out)?;
     copy_dir(&root.join("static"), out)?;
 
+    let css_style = if minify {
+        grass::OutputStyle::Compressed
+    } else {
+        grass::OutputStyle::Expanded
+    };
     let css = grass::from_path(
         root.join("sass/main.scss"),
-        &grass::Options::default().load_path(root.join("sass")),
+        &grass::Options::default()
+            .load_path(root.join("sass"))
+            .style(css_style),
     )
     .map_err(|e| anyhow::anyhow!("compiling sass: {e}"))?;
     write(out, "/assets/css/style.css", &css)?;
-    write(out, "/assets/css/highlight.css", &highlight::css()?)?;
+    write(
+        out,
+        "/assets/css/highlight.css",
+        &highlight::css(css_style)?,
+    )?;
 
     let nav_pages: Vec<NavPage> = pages
         .iter()

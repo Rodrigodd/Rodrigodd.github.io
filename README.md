@@ -17,6 +17,9 @@ reloads the page whenever a file changes. Use `--bind <ip>` (repeatable) and
 
 To only build the site into `_site/`, run `cargo run --release -- build`.
 
+Both commands minify the generated CSS; pass `--no-minify` to keep it
+readable.
+
 # Organization
 
 - `site.toml`: site configuration (title, URL, social links, ...).

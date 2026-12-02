@@ -60,13 +60,13 @@ pub fn highlight(lang: &str, code: &str) -> String {
 }
 
 /// The CSS for the highlighted code, with a light and a dark theme following
-/// the system preference.
-pub fn css() -> Result<String> {
+/// the system preference, in the given output style.
+pub fn css(style: grass::OutputStyle) -> Result<String> {
     let light = theme_css(&builtin::github_light());
     let dark = theme_css(&builtin::github_dark());
     // The themes use CSS nesting; compile them to plain CSS.
     let scss = format!("{light}\n@media (prefers-color-scheme: dark) {{\n{dark}\n}}\n");
-    grass::from_string(scss, &grass::Options::default())
+    grass::from_string(scss, &grass::Options::default().style(style))
         .map_err(|e| anyhow::anyhow!("compiling highlight css: {e}"))
 }
 

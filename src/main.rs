@@ -26,6 +26,10 @@ struct Cli {
     #[arg(long, value_enum, global = true, default_value_t = MessageFormat::Human)]
     message_format: MessageFormat,
 
+    /// Don't minify the generated CSS, keeping it readable.
+    #[arg(long, global = true)]
+    no_minify: bool,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -71,6 +75,7 @@ fn main() -> anyhow::Result<()> {
                 root,
                 out,
                 dev_script: None,
+                minify: !cli.no_minify,
             })?;
             for d in &output.diagnostics {
                 d.emit(cli.message_format);
@@ -81,7 +86,7 @@ fn main() -> anyhow::Result<()> {
             if addrs.is_empty() {
                 addrs.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
             }
-            serve::serve(root, out, &addrs, port, cli.message_format)?
+            serve::serve(root, out, &addrs, port, cli.message_format, !cli.no_minify)?
         }
         Command::Console { posts, check, line } => {
             let config = config::Config::load(&root.join("site.toml"))?;

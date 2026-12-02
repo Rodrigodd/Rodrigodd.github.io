@@ -80,6 +80,8 @@ struct Site {
     /// Held for writing while `out` is being replaced by a new build, so that
     /// no request sees a partially written site.
     swap: RwLock<()>,
+    /// Whether to minify the generated CSS.
+    minify: bool,
 }
 
 /// Build the site into a temporary directory and, if it succeeds, replace
@@ -97,6 +99,7 @@ fn rebuild(root: &Path, site: &Site, format: MessageFormat) {
         root,
         out: &tmp,
         dev_script: Some(&script),
+        minify: site.minify,
     };
     let output = build::build(&options).and_then(|output| {
         let _guard = site.swap.write().unwrap();
@@ -123,13 +126,15 @@ fn rebuild(root: &Path, site: &Site, format: MessageFormat) {
     }
 }
 
-/// Serve the site on each of the `addrs`, printing build warnings in `format`.
+/// Serve the site on each of the `addrs`, printing build warnings in `format`,
+/// and minifying the CSS if `minify`.
 pub fn serve(
     root: &Path,
     out: &Path,
     addrs: &[IpAddr],
     port: u16,
     format: MessageFormat,
+    minify: bool,
 ) -> Result<()> {
     // Bind every address first, so that an error is reported before building.
     let servers = addrs
@@ -148,6 +153,7 @@ pub fn serve(
         out: out.to_path_buf(),
         version: Version::default(),
         swap: RwLock::new(()),
+        minify,
     });
     rebuild(root, &site, format);
 
