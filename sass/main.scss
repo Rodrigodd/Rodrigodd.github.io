@@ -79,6 +79,12 @@ pre {
 // scrolls horizontally itself: the `pre` does. Its scrollbar gutter is
 // reserved, so the scrollbar doesn't make the lines overflow.
 .code-collapse {
+    // Don't anchor scrolling on the code, so shrinking it keeps the button at
+    // the same place on screen instead of leaving the page scrolled past it.
+    > pre {
+        overflow-anchor: none;
+    }
+
     > pre > code {
         max-height: 20em;
         overflow-x: hidden;
