@@ -121,16 +121,15 @@ pub fn render(
 /// Render the code block `node` as HTML if its info string has attributes
 /// that need more than what comrak renders:
 ///
-/// - `source` (e.g. ```` ```rust source="src/main.rs" ````): a header with the
-///   file path inside its `pre`, so the header is in the same scroll container
-///   as the code (see `sass/main.scss`). The `pre` gets the class
-///   `with-header`, and the header is a `span`, as a `pre` can only contain
-///   phrasing content.
+/// - `source` (e.g. ```` ```rust source="src/main.rs" ````): a header above
+///   the code with the file path.
 /// - `collapse` (e.g. ```` ```rust collapse ````): the block has a limited
 ///   height, scrolling vertically, and a button below the code expands it to
 ///   its full height. The button is a `label` wrapping a hidden checkbox, so
-///   it works without JavaScript. Like the header, it is inside the `pre`, so
-///   it scrolls horizontally with the code (see `sass/main.scss`).
+///   it works without JavaScript.
+///
+/// The header, the `pre` and the button are wrapped in a `div.code-block`,
+/// with the class `code-collapse` for `collapse` (see `sass/main.scss`).
 ///
 /// In `console` blocks, hidden commands (`# $ cmd`, see `run_console.rs`) are
 /// removed, and `source` names the directory the commands run in, so it
@@ -181,25 +180,20 @@ fn render_code_block(node: &AstNode, sources: &CodeSources, diagnostics: &mut Ve
         format!(" class=\"language-{}\"", escape_html(lang))
     };
     let code = highlight(lang, &block.literal);
-    let mut classes = Vec::new();
-    if header.is_some() {
-        classes.push("with-header");
-    }
-    if collapse {
-        classes.push("code-collapse");
-    }
     let header = header
-        .map(|title| format!("<span class=\"code-header\">{title}</span>"))
+        .map(|title| format!("<div class=\"code-header\">{title}</div>"))
         .unwrap_or_default();
-    let button = if collapse {
-        "<label class=\"code-collapse-button\">\
-         <input type=\"checkbox\" aria-label=\"Expand code\"></label>"
+    let (classes, button) = if collapse {
+        (
+            "code-block code-collapse",
+            "<label class=\"code-collapse-button\">\
+             <input type=\"checkbox\" aria-label=\"Expand code\"></label>",
+        )
     } else {
-        ""
+        ("code-block", "")
     };
     let mut html = format!(
-        "<pre class=\"{}\">{header}<code{class}>{code}</code>{button}</pre>",
-        classes.join(" ")
+        "<div class=\"{classes}\">{header}<pre><code{class}>{code}</code></pre>{button}</div>"
     );
     html.push('\n');
     data.value = NodeValue::HtmlBlock(NodeHtmlBlock {

@@ -40,51 +40,31 @@ pre {
 }
 
 // A code block with a header with the file it comes from (see
-// src/code_source.rs), or with a button to expand it (see `.code-collapse`
-// below). The header and the button are inside the `pre`, so they scroll
-// horizontally with the code, and the `pre` is a one-column grid as wide as
-// the widest of them and the code box (and at least as wide as the `pre`), so
-// all have the same width.
-pre.with-header,
-pre.code-collapse {
-    display: grid;
-    grid-template-columns: minmax(max-content, 1fr);
+// src/code_source.rs), or with a button to expand it, wrapped in a `div` with
+// them (see `render_code_block` in src/markdown.rs). The header and the button
+// are plain text above and below the code box, outside the `pre`, so they
+// don't scroll with the code.
+.code-block {
+    margin-bottom: $spacing-unit / 2;
 
-    > code {
-        width: auto;
-        min-width: 0;
+    > pre {
+        margin-bottom: 0;
     }
 }
 
-pre.with-header > code {
-    border-top: 0;
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
+.code-header,
+.code-collapse-button {
+    padding-left: 4px;
+    color: $brand-color;
+    font-size: 0.8em;
+    font-family: $code-font-family;
 }
 
-// The header itself. Its colors come from the highlight theme (the `--code-*`
-// variables, defined in highlight.css by src/highlight.rs).
 .code-header {
-    --code-surface: color-mix(in oklab, var(--code-bg), var(--code-fg) 4%);
-    --code-header: color-mix(in oklab, var(--code-fg), var(--code-bg) 30%);
-    display: block;
-    padding: 2px 12px;
-    background: var(--code-surface);
-    border: 1px solid $border-color-01;
-    border-bottom: 0;
-    border-radius: 3px 3px 0 0;
-    font-family: $code-font-family;
-    font-size: 0.8em;
-
     a,
     a:visited {
-        color: var(--code-header);
+        color: $brand-color;
         text-decoration: none;
-        // Keep the path in view when the code is scrolled horizontally (13px
-        // is the padding plus the border of the header).
-        display: inline-block;
-        position: sticky;
-        left: 13px;
 
         &:hover {
             text-decoration: underline;
@@ -92,28 +72,21 @@ pre.with-header > code {
     }
 }
 
-// A code block with the `collapse` attribute (see `render_code_block` in
-// src/markdown.rs): its code box has a limited height, scrolling vertically,
-// and a button below it expands it to its full height. The button is a
-// `label` wrapping a hidden checkbox, so it works without JavaScript. Only the
-// code box scrolls vertically, so the header and the button stay in place,
-// while the `pre` still scrolls everything horizontally: the code box is as
-// wide as its longest line (see `pre.code-collapse` above), so it never
-// scrolls horizontally itself. Its scrollbar gutter is reserved, so the
-// scrollbar doesn't make the lines overflow. The button closes the code box,
-// like the header does at its top.
-pre.code-collapse {
-    > code {
+// A code block with the `collapse` attribute: its code box has a limited
+// height, scrolling vertically, and the button below it expands it to its full
+// height. The button is a `label` wrapping a hidden checkbox, so it works
+// without JavaScript. The code box is as wide as its longest line, so it never
+// scrolls horizontally itself: the `pre` does. Its scrollbar gutter is
+// reserved, so the scrollbar doesn't make the lines overflow.
+.code-collapse {
+    > pre > code {
         max-height: 20em;
         overflow-x: hidden;
         overflow-y: auto;
         scrollbar-gutter: stable;
-        border-bottom: 0;
-        border-bottom-left-radius: 0;
-        border-bottom-right-radius: 0;
     }
 
-    &:has(input:checked) > code {
+    &:has(input:checked) > pre > code {
         max-height: none;
         overflow: visible;
     }
@@ -121,20 +94,13 @@ pre.code-collapse {
 
 .code-collapse-button {
     display: block;
+    width: fit-content;
     position: relative;
-    padding: 2px 12px;
-    background: color-mix(in oklab, var(--code-bg), var(--code-fg) 4%);
-    color: color-mix(in oklab, var(--code-fg), var(--code-bg) 30%);
-    border: 1px solid $border-color-01;
-    border-radius: 0 0 3px 3px;
-    font-size: 0.8em;
     cursor: pointer;
     user-select: none;
 
-    // Inside the `pre`, which would clip an outline outside the button.
     &:has(input:focus-visible) {
         outline: 2px solid $link-base-color;
-        outline-offset: -2px;
     }
 
     // Hidden, but still focusable and toggled by clicking the label.
@@ -144,13 +110,8 @@ pre.code-collapse {
         pointer-events: none;
     }
 
-    // Like the path in the header, kept in view when the code is scrolled
-    // horizontally.
     &::after {
-        content: "Expand";
-        display: inline-block;
-        position: sticky;
-        left: 13px;
+        content: "expand";
     }
 
     &:hover::after {
@@ -158,7 +119,7 @@ pre.code-collapse {
     }
 
     &:has(input:checked)::after {
-        content: "Show less";
+        content: "shrink";
     }
 }
 
