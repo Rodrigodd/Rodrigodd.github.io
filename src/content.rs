@@ -21,6 +21,9 @@ pub struct FrontMatter {
     pub source: Option<String>,
     /// Where footnotes are rendered (see [`Footnotes`]), e.g. `sidenote, fold`.
     pub footnotes: Option<String>,
+    /// The image shown in link previews (`og:image`): a path in `static/`,
+    /// like `/assets/post/cover.png`, or an absolute URL.
+    pub image: Option<String>,
 }
 
 /// Where the footnotes of a post are rendered, chosen with the `footnotes` key
@@ -70,6 +73,8 @@ pub struct Post {
     /// The revision of `source_repo` that code blocks refer to.
     pub code_rev: Option<String>,
     pub footnotes: Footnotes,
+    /// See [`FrontMatter::image`].
+    pub image: Option<String>,
     pub path: PathBuf,
     /// The whole file, front matter included.
     pub text: Arc<str>,
@@ -166,6 +171,7 @@ pub fn load_post(path: &Path) -> Result<Post> {
         source_repo,
         code_rev,
         footnotes: footnotes.unwrap_or_default(),
+        image: fm.image,
         path: path.to_path_buf(),
         body_offset,
         text: text.into(),

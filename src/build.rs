@@ -37,6 +37,9 @@ struct Seo {
     url: String,
     og_type: &'static str,
     published_time: Option<String>,
+    modified_time: Option<String>,
+    /// An absolute URL.
+    image: Option<String>,
     json_ld: String,
 }
 
@@ -45,7 +48,9 @@ fn seo(
     title: Option<&str>,
     url: &str,
     date: Option<DateTime<Utc>>,
+    modified_date: Option<DateTime<Utc>>,
     description: Option<&str>,
+    image: Option<&str>,
 ) -> Seo {
     let url = format!("{}{}", config.url, url);
     let is_home = url == format!("{}/", config.url);
@@ -55,6 +60,14 @@ fn seo(
         None => config.title.clone(),
     };
     let published_time = date.map(|d| d.to_rfc3339());
+    let modified_time = modified_date.map(|d| d.to_rfc3339());
+    let image = image.map(|i| {
+        if i.starts_with('/') {
+            format!("{}{i}", config.url)
+        } else {
+            i.to_string()
+        }
+    });
 
     let mut ld = json!({
         "@context": "https://schema.org",
@@ -67,13 +80,16 @@ fn seo(
     } else if let Some(date) = &published_time {
         ld["@type"] = json!("BlogPosting");
         ld["datePublished"] = json!(date);
-        ld["dateModified"] = json!(date);
+        ld["dateModified"] = json!(modified_time.as_ref().unwrap_or(date));
         ld["mainEntityOfPage"] = json!({ "@type": "WebPage", "@id": url });
     } else {
         ld["@type"] = json!("WebPage");
     }
     if let Some(d) = description {
         ld["description"] = json!(d);
+    }
+    if let Some(i) = &image {
+        ld["image"] = json!(i);
     }
 
     Seo {
@@ -86,6 +102,8 @@ fn seo(
             "website"
         },
         published_time,
+        modified_time,
+        image,
         // Escape `</` so the JSON can't close the script tag.
         json_ld: ld.to_string().replace("</", "<\\/"),
         url,
@@ -308,12 +326,23 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
             reading_time => reading_time::minutes(&p.html),
             content => p.html.clone(),
         };
+        if let Some(image) = post.image.as_deref().filter(|i| i.starts_with('/')) {
+            let path = root.join("static").join(image.trim_start_matches('/'));
+            anyhow::ensure!(
+                path.is_file(),
+                "{}: image {image:?} not found at {}",
+                post.path.display(),
+                path.display()
+            );
+        }
         let seo = seo(
             &config,
             Some(&post.title),
             &post.url,
             Some(post.date),
+            post.modified_date,
             Some(&p.excerpt),
+            post.image.as_deref(),
         );
         let html = render("post", page, seo).with_context(|| format!("rendering {}", post.url))?;
         write(out, &post.url, &html)?;
@@ -337,7 +366,15 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
             url => page.url.clone(),
             content => content,
         };
-        let seo = seo(&config, page.title.as_deref(), &page.url, page.date, None);
+        let seo = seo(
+            &config,
+            page.title.as_deref(),
+            &page.url,
+            page.date,
+            None,
+            None,
+            None,
+        );
         let html = render(&page.layout, ctx, seo)
             .with_context(|| format!("rendering {}", page.source.display()))?;
         write(out, &page.url, &html)?;

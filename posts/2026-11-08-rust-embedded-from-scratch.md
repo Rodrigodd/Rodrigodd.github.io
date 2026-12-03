@@ -4,6 +4,7 @@ title:  "Embedded Rust from Scratch"
 date:   2026-11-08 14:00:00 -0300
 source: code/embedded-rust-from-scratch@main
 footnotes: fold
+image: /assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp
 ---
 
 <!-- [!TODO] -->
