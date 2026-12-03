@@ -8,7 +8,6 @@ footnotes: fold
 
 <!-- [!TODO] -->
 <!-- - Make the repository public -->
-<!-- - Highlight inline code based on previous code block -->
 
 I recently got a small ARM-based microcontroller, and I thought it would be a good opportunity to learn the fundamentals of ARM-based microcontrollers at a deeper level, and also how to write Rust code (or any code even) for them.
 
@@ -1013,7 +1012,7 @@ struct PORTGroupRegisterBlock {
 }
 ```
 
-Notice that we use the attribute `repr(C, align(0x80))` to make sure the fields are laid out in memory with the exact offsets of the registers in the real hardware peripheral. Otherwise Rust may reorder the fields to optimize the struct layout.
+Notice that we use the attribute `repr(C)` and `repr(C, align(0x80))` to make sure the fields are laid out in memory with the exact offsets of the registers in the real hardware peripheral. Without `repr(C)`, Rust is allowed to reorder the fields to optimize the struct layout (or for any other reason).
 
 Then we update our `PORT` type with methods and types that give a safe and convenient abstraction over the PORT peripheral.
 
