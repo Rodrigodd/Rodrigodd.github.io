@@ -80,6 +80,8 @@ struct Site {
     /// Held for writing while `out` is being replaced by a new build, so that
     /// no request sees a partially written site.
     swap: RwLock<()>,
+    /// The site URL of the current build (see [`with_request_origin`]).
+    url: RwLock<String>,
     /// Whether to minify the generated CSS.
     minify: bool,
 }
@@ -107,6 +109,7 @@ fn rebuild(root: &Path, site: &Site, format: MessageFormat) {
             std::fs::remove_dir_all(&site.out)?;
         }
         std::fs::rename(&tmp, &site.out)?;
+        *site.url.write().unwrap() = output.site_url.clone();
         Ok(output)
     });
     match output {
@@ -153,6 +156,7 @@ pub fn serve(
         out: out.to_path_buf(),
         version: Version::default(),
         swap: RwLock::new(()),
+        url: RwLock::default(),
         minify,
     });
     rebuild(root, &site, format);
@@ -194,6 +198,7 @@ pub fn serve(
 }
 
 fn handle_requests(server: &Server, site: &Arc<Site>) {
+    let local_addr = server.server_addr().to_string();
     for request in server.incoming_requests() {
         let url = request
             .url()
@@ -206,12 +211,15 @@ fn handle_requests(server: &Server, site: &Arc<Site>) {
             std::thread::spawn(move || notify_reloads(request, &site.version));
             continue;
         }
+        let origin = request_origin(&request, &local_addr);
         let response = {
             let _guard = site.swap.read().unwrap();
             let out = &site.out;
+            let site_url = site.url.read().unwrap();
+            let rewrite = |data| with_request_origin(data, &site_url, &origin);
             resolve(out, &url)
-                .and_then(|path| file_response(&path, 200))
-                .or_else(|| file_response(&out.join("404.html"), 404))
+                .and_then(|path| file_response(&path, 200, rewrite))
+                .or_else(|| file_response(&out.join("404.html"), 404, rewrite))
                 .unwrap_or_else(|| not_found(site.version.get()))
         };
         let _ = request.respond(response);
@@ -243,6 +251,48 @@ fn notify_reloads(request: Request, version: &Version) {
     while ws.send(Message::text(seen.to_string())).is_ok() {
         seen = version.wait_change(seen);
     }
+}
+
+/// The origin the client reached the server at, e.g. `http://192.168.0.5:4000`,
+/// from the `Host` header (`local_addr` without one) and `X-Forwarded-Proto`,
+/// set by proxies and tunnels that serve it over HTTPS.
+fn request_origin(request: &Request, local_addr: &str) -> String {
+    let header = |name: &'static str| {
+        request
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv(name))
+            .map(|h| h.value.as_str())
+    };
+    // Only allow characters of a host and port, since it is written as is into
+    // the page.
+    let is_host = |h: &&str| {
+        !h.is_empty()
+            && h.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-.:[]".contains(c))
+    };
+    let host = header("Host").filter(is_host).unwrap_or(local_addr);
+    let scheme = match header("X-Forwarded-Proto") {
+        Some("https") => "https",
+        _ => "http",
+    };
+    format!("{scheme}://{host}")
+}
+
+/// Replace `site_url` with `origin` in the `<head>` of an HTML page, so that its
+/// metadata (canonical URL, Open Graph tags, ...) points to the server the page
+/// was requested from, and link previews can be tested against it.
+fn with_request_origin(html: Vec<u8>, site_url: &str, origin: &str) -> Vec<u8> {
+    let html = match String::from_utf8(html) {
+        Ok(html) => html,
+        Err(e) => return e.into_bytes(),
+    };
+    let Some(end) = html.find("</head>").filter(|_| !site_url.is_empty()) else {
+        return html.into_bytes();
+    };
+    let mut out = html[..end].replace(site_url, origin);
+    out.push_str(&html[end..]);
+    out.into_bytes()
 }
 
 fn resolve(out: &Path, url: &str) -> Option<PathBuf> {
@@ -287,10 +337,19 @@ fn not_found(version: u64) -> tiny_http::ResponseBox {
         .boxed()
 }
 
-fn file_response(path: &Path, status: u16) -> Option<tiny_http::ResponseBox> {
-    let data = std::fs::read(path).ok()?;
+/// Respond with the file at `path`, passing it through `rewrite_html` if it is
+/// an HTML page.
+fn file_response(
+    path: &Path,
+    status: u16,
+    rewrite_html: impl Fn(Vec<u8>) -> Vec<u8>,
+) -> Option<tiny_http::ResponseBox> {
+    let mut data = std::fs::read(path).ok()?;
     let content_type = match path.extension().and_then(|e| e.to_str()) {
-        Some("html") => "text/html; charset=utf-8",
+        Some("html") => {
+            data = rewrite_html(data);
+            "text/html; charset=utf-8"
+        }
         Some("css") => "text/css",
         Some("js") => "text/javascript",
         Some("xml") => "application/xml",

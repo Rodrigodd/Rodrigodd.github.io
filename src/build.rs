@@ -200,6 +200,8 @@ pub struct BuildOptions<'a> {
 pub struct BuildOutput {
     /// Warnings found while building, for the caller to print.
     pub diagnostics: Vec<Diagnostic>,
+    /// The `url` of the site configuration, which absolute URLs start with.
+    pub site_url: String,
 }
 
 /// Build the site.
@@ -381,5 +383,8 @@ pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
     }
 
     write(out, "/feed.xml", &feed::atom(&config, &posts))?;
-    Ok(BuildOutput { diagnostics })
+    Ok(BuildOutput {
+        diagnostics,
+        site_url: config.url,
+    })
 }
