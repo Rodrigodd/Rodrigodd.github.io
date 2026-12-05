@@ -18,7 +18,7 @@ All the code in this post can be found in [this repository], and many code block
 
 [this repository]: https://github.com/Rodrigodd/embedded-rust-from-scratch 
 
-# Knowing your target
+## Knowing Your Target
 
 First thing, we need to know what kind of hardware we are targeting. In my case, I have a [Microchip's PIC32CM PL10 Curiosity Nano Evaluation Kit][devkit], which includes the [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), an LED, a button and a capacitive touch button.
 
@@ -38,7 +38,7 @@ Most desktop and server computers today use the x86-64 ISA, or, more specificall
 
 Besides the ISA, this core implementation also specifies some memory mapped core peripherals (like an interrupt controller, and a timer), and the microcontroller overall specifies many other peripherals (GPIO controllers, more timers, serial interfaces, etc.).
 
-# Compiling code to ARMv6-M
+## Compiling Code to ARMv6-M
 
 By default, the Rust compiler builds to the same ISA as the platform it is currently running on. To tell the compiler to build to another ISA we need to pass a **target tuple** (historically called *target triples*) to it. The target tuple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). For example, Windows and GNU/Linux may run on the same ISA, but they are identified by different target tuples (`x86_64-pc-windows-msvc` vs `x86_64-unknown-linux-gnu`).
 
@@ -174,7 +174,7 @@ Okay, we built an ELF file with some code. But that is not enough for flashing i
 
 To make it flashable we need to specify where exactly the binary data and runtime data will be mapped in memory, so that after linking, any jumps, loads and similar instructions point to the correct memory addresses, and to indicate to the programming tool where things should be written in the microcontroller flash.
 
-# Configuring the Linker
+## Configuring the Linker
 
 First, let's configure our cargo project so it builds to our desired target by default, without needing to pass `--target` every time. We will use the same setup to specify additional parameters shortly below.
 
@@ -455,7 +455,7 @@ In the case of `.data` its virtual address is located in RAM, at 0x20000100, but
 
 Anyway, now that we have everything correctly positioned in memory, we are already capable of flashing it into our microcontroller! But we still need to set up a few things to make the code actually run.
 
-# Runtime initialization
+## Runtime Initialization
 
 First thing we need to know is where the CPU will first start executing code. For ARM Cortex-M based microcontrollers, the initial [Stack Pointer (SP)][stack-pointer] and initial [Program Counter (PC)][program-counter] are read from the **vector table**, which is read relative to the vector table offset register `VTOR` (see section B1.5.5 of the [ARMv6-M Architecture Reference Manual]). The vector table also contains the function pointer for each exception handler the microcontroller supports, like `Reset` (which is also the initial PC), `HardFault`, etc., and for each external interrupt (see B1.5.3 of the manual).
 
@@ -681,7 +681,7 @@ extern "C" fn main() {
 
 ...but, unless you are satisfied with imagining that the CPU is doing something, flashing this kind of code is not that different from doing nothing at all. We need to make the microcontroller do something actually visible.
 
-# Blinking an LED
+## Blinking an LED
 
 In the world of embedded software development, the equivalent of a Hello World program is a program that blinks an LED. You could also print a `Hello World` but you would need to have at least a serial interface working before that. Blinking an LED requires much less.
 
@@ -767,7 +767,7 @@ It sets pin 2 direction as output, then toggles the output level between 0 and 1
 
 Now we finally have a program worth flashing onto our device!
 
-# Flashing our code
+## Flashing Our Code
 
 The flashing method varies between devices. The microcontroller could have a boot ROM code that reads flashing instructions from a serial interface or USB, or it may have dedicated pins for flashing, or it may read code directly from an external flash device.
 
@@ -837,7 +837,7 @@ $ cargo flash
   Programming ✔ 100% [####################]  10.00 KiB @   8.02 KiB/s (took 1s)
 ```
 
-# Adding safe abstractions
+## Adding Safe Abstractions
 
 As I mentioned earlier, we are using `unsafe` operations to access the registers of the PORT peripheral. In Rust, an operation is considered `unsafe` if it has any preconditions that, when violated, may compromise [memory safety], or in general cause any form of *[undefined behavior][ub]*. For example, dereferencing a raw pointer has the precondition that the [pointer is valid].
 
@@ -984,7 +984,7 @@ extern "C" fn main() {
 
 Our application only needs to use `unsafe` once to get an instance of `PORT`, then later all accesses to its registers are safe!
 
-## Full(ier) PORT abstraction
+## Full(ier) PORT Abstraction
 
 Of course the previous code is very contrived, you would never expose a safe abstraction for only a single pin. The natural path is to make an abstraction that models the entire PORT peripheral.
 
@@ -1159,9 +1159,9 @@ fn set_led0(port: &mut PORT, on: bool) {
 }
 ```
 
-Now our main application code has zero unsafety! I mean, besides the `unsafe { PORT::steal() }`. We could make a safe wrapper around `steal()` by adding a runtime check, but doing that safely requires establishing a critical section, which we will see in the last section of this post.
+Now our main application code has zero unsafety! I mean, besides the `unsafe { PORT::steal() }`. We could make a safe wrapper around `steal()` by adding a runtime check, but since ARMv6-M has no atomic compare-and-swap instruction, doing that safely requires establishing a critical section (which we will see later).
 
-# A HAL crate
+## A HAL Crate
 
 In order to have a better separation between what is *hardware abstraction code* and what is *application code*, we can move our hardware abstraction code to another crate (a crate is, basically, a Rust library[^crate]).
 
@@ -1332,7 +1332,7 @@ _start:
 
 Now any hardware abstraction we add in the future goes to the `pic32cm6408pl10-hal` crate, and we can share this crate across projects. We could make it extra shareable by also moving the `linker.ld` linker script to the HAL crate, but that would require some extra setup (see the [cortex-m-rt] crate as reference). 
 
-# Timer and Interrupts
+## Timer and Interrupts
 
 Okay, we now have somewhat safe application code for our microcontroller. Next, let's improve our `delay_1s` function. Currently it just busy-loops decrementing a counter. A more efficient way of doing this is by using a timer peripheral. Using one avoids keeping our CPU busy during the delay, which would allow us to do some other work concurrently with the timer, or just halt the CPU and save some power.
 
@@ -1715,11 +1715,11 @@ fn wait_for_interrupt() {
 }
 ```
 
-If I had a precise enough ammeter I could check that the microcontroller is now drawing less power[^power]!
+With this, the microcontroller should now be drawing less power[^power]!
 
 [^power]: According to the datasheet, it should go from ~5mA of current to ~1mA, considering that I am using the internal clock source. But the datasheet only provides values for 24MHz, and we are running at the default of 4MHz, so it is probably quite less than that. I would measure it myself, but it requires some hardware modifications to the devkit.
 
-# Reading buttons
+## Reading Buttons
 
 Okay, next thing we will do is wait for a button press using interrupts. My board has a button named SW0 connected to pin PB03. When the button is open (not pressed) the pin floats and when it is closed (pressed) the pin is connected to GND with a 1kΩ series resistor. To make it not float when open we need to enable the microcontroller pin's pull-up resistor.
 
@@ -1853,7 +1853,7 @@ If we test our application now, we can see the LED blinking fast when we press t
 
 But notice one problem: we only read the button input once per toggle, right after toggling the LED, so if we press the button right after the LED toggles we may need to wait up to 1 second for the application to detect the press. To avoid this, we need to configure pin interrupts.
 
-# Handling Pin Interrupts
+## Handling Pin Interrupts
 
 For interrupts to work we need to get a couple more peripherals working:
 
@@ -2227,6 +2227,8 @@ impl PORTGroup<'_> {
 }
 ```
 
+We also add `mclk`, `eic` and `nvic` fields to our `Peripherals` struct.
+
 Then in our application code we enable the peripheral multiplexer for our pin, set its peripheral function to EXTINT\[3\], enable the clock for EIC, configure EIC to interrupt on level low of EXTINT\[3\], and finally enable EIC interrupts in NVIC:
 
 ```rust source="src/main.rs@Button interrupts"
@@ -2273,6 +2275,12 @@ And we can also set a global variable to keep track of the button state so we ca
 At the end the code becomes:
 
 ```rust source="src/main.rs@Button interrupts"
+use core::{
+    panic::PanicInfo,
+    sync::atomic::{AtomicBool, Ordering},
+};
+// ...
+
 static BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(export_name = "EIC")]
@@ -2337,7 +2345,7 @@ Now the LED starts blinking fast exactly when the button is pressed!
 </video>
 </p>
 
-# Critical Sections
+## Critical Sections
 
 One problem though: we need access to a `&mut EIC` from the interrupt handler, but it is only available in `main`. I just hackily call `EIC::steal()` again in the interrupt handler, but that is unsound, as it violates the safety invariant that the type provides. Even if it does not cause any visible problem in this case, doing so undermines the safety guarantees provided by the HAL crate and the Rust language.
 
@@ -2456,18 +2464,18 @@ fn enable_interrupts() {
 }
 ```
 
-Then in our application we declare a global `Mutex<Option<EIC>>`, in `main` we move the `EIC` we have to this global, and when we need to access it we use a `critical_section`:
+Then in our application we declare a global `static SHARED_EIC: Mutex<Option<EIC>>`, in `main` we move the `EIC` we have to this global, and when we need to access it we use a `critical_section`:
 
 ```rust source="src/main.rs@Critical Sections"
 static BUTTON_DOWN: AtomicBool = AtomicBool::new(false);
-static EIC: Mutex<Option<EIC>> = Mutex::new(None);
+static SHARED_EIC: Mutex<Option<EIC>> = Mutex::new(None);
 
 #[unsafe(export_name = "EIC")]
 extern "C" fn eic_interrupt_handler() {
     let extint = SW0.extint().unwrap();
 
     critical_section(|cs| {
-        let eic = EIC.access(cs).as_mut().unwrap();
+        let eic = SHARED_EIC.access(cs).as_mut().unwrap();
 
         eic.enable(false);
         // ...
@@ -2479,7 +2487,7 @@ fn config_sw0_interrupt(port: &mut PORT, mclk: &mut MCLK, nvic: &mut NVIC) {
 
     critical_section(|cs| {
         let extint = SW0.extint().unwrap();
-        let eic = EIC.access(cs).as_mut().unwrap();
+        let eic = SHARED_EIC.access(cs).as_mut().unwrap();
         eic.set_extint_config(extint, false, EicSensing::Low);
         eic.enable_interrupt(extint, true);
         eic.enable(true);
@@ -2494,7 +2502,7 @@ extern "C" fn main() {
     let mut peripherals = unsafe { Peripherals::steal() };
 
     critical_section(move |cs| {
-        *EIC.access(cs) = Some(peripherals.eic);
+        *SHARED_EIC.access(cs) = Some(peripherals.eic);
     });
 
     // ...
@@ -2503,7 +2511,7 @@ extern "C" fn main() {
 
 If we compile and flash our application, the behavior should be exactly the same, but now the code is safe and sound!
 
-# Conclusion
+## Conclusion
 
 We could explore many more features of embedded development in Rust, like serial communication, Direct Memory Access (DMA), using procedural macros for safer abstraction, async Rust, etc. But this post is already pretty big, and I think we have already explored the fundamentals.
 
@@ -2513,7 +2521,7 @@ Even if no HAL crate is available, as was the case for my PIC32CM PL10, you can 
 
 If you want to know more about writing Rust for microcontrollers, I highly recommend [The embedded Rust book][embedded-book], and also the [Embedonomicon] if you want to learn it at around the same level of detail that I cover above. If you want to learn Rust itself, I recommend you start with [The official Rust book][The Rust Book].
 
-My final goal here was to actually make a little async executor, like [embassy], to better explore the strengths of async Rust for embedded development. But this post is already big enough, so I may explore that in another post.
+My final goal here was to actually make a little async executor, like [embassy], to better explore the strengths of async Rust for embedded development, but I will leave that for another post.
 
 [embedded-book]: https://docs.rust-embedded.org/book/
 [Embedonomicon]: https://docs.rust-embedded.org/embedonomicon/
