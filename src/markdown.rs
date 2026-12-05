@@ -2,13 +2,13 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use anyhow::{Result, bail};
 use comrak::adapters::SyntaxHighlighterAdapter;
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 use comrak::options::Plugins;
-use comrak::{Arena, Options, format_html_with_plugins, parse_document};
+use comrak::{Arena, Options, create_formatter, parse_document};
 
 use crate::code_source::{self, Block, Origin, Repo};
 use crate::content::Footnotes;
@@ -110,7 +110,7 @@ pub fn render(
     let mut plugins = Plugins::default();
     plugins.render.codefence_syntax_highlighter = Some(&Highlighter);
     let mut html = String::new();
-    format_html_with_plugins(root, &options, &mut html, &plugins)?;
+    Formatter::format_document_with_plugins(root, &options, &mut html, &plugins)?;
     Ok(Rendered {
         html,
         excerpt,
@@ -252,6 +252,46 @@ fn resolve_md_link(url: &str, resolve_link: LinkResolver) -> Option<Option<Strin
     }))
 }
 
+// Render text and inline code with a `<wbr>` after each `/` followed by a
+// letter, so long paths like `src/foo/bar.rs` can break across lines. The
+// `<wbr>` is added only when rendering, so heading ids and excerpts don't
+// include it.
+create_formatter!(Formatter, {
+    NodeValue::Text(ref literal) => |context, entering| {
+        if entering {
+            write_breakable(context, literal)?;
+        }
+    },
+    NodeValue::Code(ref code) => |context, entering| {
+        if entering {
+            context.write_str("<code>")?;
+            write_breakable(context, &code.literal)?;
+            context.write_str("</code>")?;
+        }
+    },
+});
+
+/// Write `text` HTML-escaped, with a `<wbr>` between each `/` and a following
+/// alphabetic character.
+fn write_breakable(output: &mut dyn fmt::Write, text: &str) -> fmt::Result {
+    output.write_str(&breakable(text))
+}
+
+fn breakable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for (i, _) in text.match_indices('/') {
+        let after = i + 1;
+        if text[after..].starts_with(char::is_alphabetic) {
+            out.push_str(&escape_html(&text[start..after]));
+            out.push_str("<wbr>");
+            start = after;
+        }
+    }
+    out.push_str(&escape_html(&text[start..]));
+    out
+}
+
 struct Highlighter;
 
 impl SyntaxHighlighterAdapter for Highlighter {
@@ -293,4 +333,33 @@ fn write_tag(
         write!(output, " {name}=\"{}\"", escape_html(&value))?;
     }
     output.write_str(">")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breaks_paths() {
+        assert_eq!(breakable("src/main.rs"), "src/<wbr>main.rs");
+        assert_eq!(breakable("/usr/lib"), "/<wbr>usr/<wbr>lib");
+        assert_eq!(breakable("1/2 and a//b"), "1/2 and a//<wbr>b");
+        assert_eq!(breakable("a/ b</c>"), "a/ b&lt;/<wbr>c&gt;");
+    }
+
+    #[test]
+    fn renders_wbr() {
+        let html = |md| {
+            render(md, &|_| None, &CodeSources::default(), Footnotes::Bottom)
+                .unwrap()
+                .html
+        };
+        assert_eq!(
+            html("# In `src/main.rs`\n\nSee src/lib.rs.\n\n```\nsrc/main.rs\n```\n"),
+            "<h1 id=\"in-srcmainrs\">In <code>src/<wbr>main.rs</code>\
+             <a href=\"#in-srcmainrs\" aria-label=\"Link to heading 'In src/main.rs'\" \
+             data-heading-content=\"In src/main.rs\" class=\"anchor\"></a></h1>\n\
+             <p>See src/<wbr>lib.rs.</p>\n<pre><code>src/main.rs\n</code></pre>\n"
+        );
+    }
 }
