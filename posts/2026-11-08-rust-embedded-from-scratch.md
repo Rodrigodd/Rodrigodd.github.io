@@ -1353,7 +1353,7 @@ It also has a calibration register that optionally contains a reference reload v
 
 Based on that we can already create an abstraction for SysTick:
 
-```rust source="pic32cm6408pl10-hal/src/systick.rs@Timer and Interrupts: SysTick polling"
+```rust collapse source="pic32cm6408pl10-hal/src/systick.rs@Timer and Interrupts: SysTick polling"
 /// Interface for the SysTick Peripheral.
 pub struct SysTick(());
 impl SysTick {
