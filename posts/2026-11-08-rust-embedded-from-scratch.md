@@ -40,9 +40,9 @@ Besides the ISA, this core implementation also specifies some memory mapped core
 
 # Compiling code to ARMv6-M
 
-By default, the Rust compiler builds to the same ISA as the platform it is currently running on. To tell the compiler to build to another ISA we need to pass a **target tuples** (historically called *target triples*) to it. The target tuple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). For example, Windows and GNU/Linux may run on the same ISA, but they are identified by different target tuples (`x86_64-pc-windows-msvc` vs `x86_64-unknown-linux-gnu`).
+By default, the Rust compiler builds to the same ISA as the platform it is currently running on. To tell the compiler to build to another ISA we need to pass a **target tuple** (historically called *target triples*) to it. The target tuple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). For example, Windows and GNU/Linux may run on the same ISA, but they are identified by different target tuples (`x86_64-pc-windows-msvc` vs `x86_64-unknown-linux-gnu`).
 
-In the case of ARMv6-M, we will use the target tuple [`thumbv6m-none-eabi`], which is the bare-metal ISA, with no platform on top besides the eabi calling conventions. We can use the `--target` option to tell `rustc` or `cargo` the target tuple we want to compile to. 
+In the case of ARMv6-M, we will use the target tuple [`thumbv6m-none-eabi`], which is the bare-metal ISA, with no specific platform on top. We can use the `--target` option to tell `rustc` or `cargo` the target tuple we want to compile to.
 
 [`thumbv6m-none-eabi`]: https://doc.rust-lang.org/rustc/platform-support/thumbv6m-none-eabi.html
 
@@ -781,7 +781,7 @@ CMSIS is a set of tools and standards defined by ARM to provide more consistent 
 [pyOCD]: https://pyocd.io/
 [probe-rs]: https://probe.rs/
 
-Unfortunately, despite the debugging probe itself following a standardized protocol, each microcontroller have a different interface to its internal flash, which then requires a different *flash algorithm*. Therefore the tool often requires custom support for each microcontroller family. From what I saw, none of the open source tools I mentioned above had built-in support for the PIC32CM PL10 family (most developers just use the vendor provided tools, and it is a relatively new family released this year, so I am not surprised).
+Unfortunately, despite the debugging probe itself following a standardized protocol, each microcontroller has a different interface to its internal flash, which then requires a different *flash algorithm*. Therefore, the tool often requires custom support for each microcontroller family. From what I saw, none of the open source tools I mentioned above had built-in support for the PIC32CM PL10 family (most developers just use the vendor-provided tools, and it is a relatively new family released this year, so I am not surprised).
 
 But fortunately, ARM also established the CMSIS-Pack specification, which is basically a zip file that distributes documentation, debug sequences, flash algorithms, device headers, etc., which in theory should provide everything you need to use a microcontroller. [pyOCD can parse those packs to get support for a microcontroller][pyocd-pack], so a lot of times it does not require built-in support for it to work. This works for flashing my PIC32CM6408PL10048, but it does not work 100% (I didn't test it a lot, but debugging via gdb for example didn't work).
 
