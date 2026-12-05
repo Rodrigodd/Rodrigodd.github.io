@@ -820,9 +820,11 @@ $ probe-rs download target/thumbv6m-none-eabi/debug/embedded-rust-from-scratch
 
 And then we can see that the LED turns on and off every second!
 
+<p>
 <video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
   <source src="/assets/embedded-rust-from-scratch/simple_blink.mp4" type="video/mp4">
 </video>
+</p>
 
 Also, `probe-rs` installs a `cargo-flash` binary, so it allows us to build and flash our program with a single command:
 
@@ -1843,9 +1845,11 @@ We could have a higher-level pin configuration abstraction to avoid requiring ou
 
 If we test our application now, we can see the LED blinking fast when we press the button!
 
+<p>
 <video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
   <source src="/assets/embedded-rust-from-scratch/bad_blink.mp4" type="video/mp4">
 </video>
+</p>
 
 But notice one problem: we only read the button input before toggling the LED, so if we press the button right after the LED toggles we may need to wait up to 1 second for the application to detect the press. To avoid this, we need to configure pin interrupts.
 
@@ -2327,9 +2331,11 @@ extern "C" fn main() {
 
 Now the LED starts blinking fast exactly when the button is pressed!
 
+<p>
 <video style="display: block; width: 100%; height: auto; object-fit: contain;" autoplay muted loop playsinline>
   <source src="/assets/embedded-rust-from-scratch/good_blink.mp4" type="video/mp4">
 </video>
+</p>
 
 # Critical Sections
 
