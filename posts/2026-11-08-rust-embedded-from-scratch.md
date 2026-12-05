@@ -20,14 +20,14 @@ All the code in this post can be found in [this repository], and many code block
 
 # Knowing your target
 
-First thing, we need to know what kind of hardware we are targeting. In my case, I have a [PIC32CM PL10 Curiosity Nano Evaluation Kit][devkit], which includes a [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), an LED, a button and a capacitive touch button.
+First thing, we need to know what kind of hardware we are targeting. In my case, I have a [Microchip's PIC32CM PL10 Curiosity Nano Evaluation Kit][devkit], which includes the [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), an LED, a button and a capacitive touch button.
 
 [devkit]: https://www.microchip.com/en-us/development-tool/ev10p22a
 [PIC32CM6408PL10048]: https://www.microchip.com/en-us/product/pic32cm6408pl10048
 
 ![](/assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp)
 
-The microcontroller is what we are most interested in. The first thing we need to know about it is its Instruction Set Architecture (ISA). The ISA defines what instructions the microcontroller CPU is capable of running, and how they are encoded and organized in machine code.
+The microcontroller is the main point of attention. The first thing we need to know about it is its Instruction Set Architecture (ISA). The ISA defines what instructions the microcontroller CPU is capable of running, and how they are encoded and organized in machine code.
 
 When we compile Rust or C code to binary, it compiles down to a particular ISA. Different CPU implementations may use different micro-architectures, and may even include extra instructions and extensions on top of the baseline ISA, but the same binary will work on them regardless.
 
@@ -40,9 +40,9 @@ Besides the ISA, this core implementation also specifies some memory mapped core
 
 # Compiling code to ARMv6-M
 
-By default, the Rust compiler builds to the same ISA as the platform it is currently running on. To tell the compiler to build to another ISA we need to pass a **target triple** to it. The target triple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). So Windows and GNU/Linux may run on the same processor, but they are identified by different target triples.
+By default, the Rust compiler builds to the same ISA as the platform it is currently running on. To tell the compiler to build to another ISA we need to pass a **target tuples** (historically called *target triples*) to it. The target tuple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). For example, Windows and GNU/Linux may run on the same ISA, but they are identified by different target tuples (`x86_64-pc-windows-msvc` vs `x86_64-unknown-linux-gnu`).
 
-In the case of ARMv6-M, we will use the target triple [`thumbv6m-none-eabi`], which is the bare-metal ISA with no specific platform on top. We can use the `--target` option to tell `rustc` or `cargo` the target triple we want to compile to. 
+In the case of ARMv6-M, we will use the target tuple [`thumbv6m-none-eabi`], which is the bare-metal ISA, with no platform on top besides the eabi calling conventions. We can use the `--target` option to tell `rustc` or `cargo` the target tuple we want to compile to. 
 
 [`thumbv6m-none-eabi`]: https://doc.rust-lang.org/rustc/platform-support/thumbv6m-none-eabi.html
 
@@ -763,7 +763,7 @@ pub fn delay_1s() {
 
 It sets pin 2 direction as output, then toggles the output level between 0 and 1 every second. I also used some assembly to decrement a counter 1.33 million times, which should be 1 second of delay at the CPU clock frequency of 4MHz[^freq].
 
-[^freq]: 4MHz is the default clock frequency when exiting boot, but it is also possible to configure it up to 24MHz, which impacts this delay code.
+[^freq]: 4MHz is the default clock frequency when exiting boot, but it is also possible to configure it up to 24MHz, which would impact this delay code.
 
 Now we finally have a program worth flashing onto our device!
 
@@ -781,7 +781,7 @@ CMSIS is a set of tools and standards defined by ARM to provide more consistent 
 [pyOCD]: https://pyocd.io/
 [probe-rs]: https://probe.rs/
 
-Unfortunately, despite the debugging probe itself following a standardized protocol, each microcontroller has its own quirks around its debugging interface, so most of the time the tool needs to have custom support for a given microcontroller. From what I saw, none of the open source tools I mentioned above had built-in support for the PIC32CM PL10 family (it is a new family released this year, so I am not surprised).
+Unfortunately, despite the debugging probe itself following a standardized protocol, each microcontroller have a different interface to its internal flash, which then requires a different *flash algorithm*. Therefore the tool often requires custom support for each microcontroller family. From what I saw, none of the open source tools I mentioned above had built-in support for the PIC32CM PL10 family (most developers just use the vendor provided tools, and it is a relatively new family released this year, so I am not surprised).
 
 But fortunately, ARM also established the CMSIS-Pack specification, which is basically a zip file that distributes documentation, debug sequences, flash algorithms, device headers, etc., which in theory should provide everything you need to use a microcontroller. [pyOCD can parse those packs to get support for a microcontroller][pyocd-pack], so a lot of times it does not require built-in support for it to work. This works for flashing my PIC32CM6408PL10048, but it does not work 100% (I didn't test it a lot, but debugging via gdb for example didn't work).
 
