@@ -1,8 +1,8 @@
 ---
 layout: post
 title:  "Embedded Rust from Scratch"
-date:   2026-11-08 14:00:00 -0300
-source: code/embedded-rust-from-scratch@main
+date:   2026-12-05 18:00:00 -0300
+source: code/embedded-rust-from-scratch@post-2026-12-05
 footnotes: fold
 image: /assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp
 ---
