@@ -37,7 +37,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Build the site into _site/.
-    Build,
+    Build {
+        /// Fail if the build has any warnings, after printing them (the site
+        /// is still written).
+        #[arg(long)]
+        deny_warnings: bool,
+    },
     /// Build, serve the site and rebuild it on changes.
     Serve {
         /// Address to listen on, e.g. `0.0.0.0` for all IPv4 interfaces, or
@@ -70,7 +75,7 @@ fn main() -> anyhow::Result<()> {
     let root = Path::new(".");
     let out = Path::new("_site");
     match cli.command {
-        Command::Build => {
+        Command::Build { deny_warnings } => {
             let output = build::build(&BuildOptions {
                 root,
                 out,
@@ -81,6 +86,11 @@ fn main() -> anyhow::Result<()> {
                 d.emit(cli.message_format);
             }
             println!("site built into {}", out.display());
+            let n = output.diagnostics.len();
+            if deny_warnings && n > 0 {
+                let s = if n == 1 { "" } else { "s" };
+                anyhow::bail!("{n} warning{s} found, and `--deny-warnings` was given");
+            }
         }
         Command::Serve { mut addrs, port } => {
             if addrs.is_empty() {

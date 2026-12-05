@@ -15,7 +15,8 @@ reloads the page whenever a file changes. Use `--bind <ip>` (repeatable) and
 `--port <port>` to listen on other addresses, e.g. `cargo run -- serve --bind
 0.0.0.0` to open the site from another device on the network.
 
-To only build the site into `_site/`, run `cargo run --release -- build`.
+To only build the site into `_site/`, run `cargo run --release -- build`. Add
+`--deny-warnings` to fail if the build has any warnings, as CI does.
 
 Both commands minify the generated CSS; pass `--no-minify` to keep it
 readable.
