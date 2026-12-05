@@ -899,7 +899,7 @@ Notice that this function is still not safe[^maybe-safe], because it does a non-
 
 This would be a data race. But Rust was built to make exactly this kind of bug impossible. The main problem here is that the PORT registers are globally accessible, so we need a way to coordinate the access to them so it is never done concurrently. If we achieve that, we can remove the `unsafe` mark from the function, making all callers of the function safe.
 
-We could introduce a runtime check using a Mutex lock or something, but we can do better. We can use the Rust type system to make PORT no longer be globally accessible, then use the usual Rust *borrowing mechanisms* to make every access safe, with zero runtime overhead. First we create a type `PORT`, representing our peripheral, in a new module named `port`:
+We could introduce a runtime check using a Mutex lock or something, but we can do better. We can use the Rust type system to make PORT no longer globally accessible, then use the usual Rust *borrowing mechanisms* to make every access safe, with zero runtime overhead. First we create a type `PORT`, representing our peripheral, in a new module named `port`:
 
 ```rust source="src/main.rs@Adding safe abstractions"
 mod port;
@@ -1662,7 +1662,7 @@ We use the `KEEP` statement because by default the linker drops a section with n
 
 Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work.[^exception-abi]
 
-[^exception-abi]: Some ARM exception handlers pass some extra info in registers or stack. They are still compatible with the calling convention, but a trampoline is still required to access that info.
+[^exception-abi]: Some ARM exception handlers pass some extra info in registers or on the stack. They are still compatible with the calling convention, but a trampoline is required to access that info.
 
 The way it is now, the application code would need to implement all interrupt handlers, otherwise an "undefined symbol" error would happen on linking. To avoid that we can adjust our linker script to provide a fallback implementation. First we define that default handler in our HAL crate:
 
@@ -2363,7 +2363,7 @@ re-enable the interrupts or create a second `CriticalSection` while inside anoth
 critical section. In both cases the code `panic!`s, diverting the execution to
 the `panic_handler` we declared at the start of the post[^critical-section-runtime-cost].
 
-[^critical-section-runtime-cost]: those checks are required to make calling the `critical_section` safe, but they have the disadvantage of introducing runtime and code size overhead. Alternatives would be to introduce a unsafe `critical_section_unchecked`, but then the entire call stack would be made of unsafe functions. Another alternative would be to introduce something like a `ExecutionContext` token that is available only once per execution context, and require it when calling `critical_section`.
+[^critical-section-runtime-cost]: Those checks are required to make calling `critical_section` safe, but they have the disadvantage of introducing runtime and code size overhead. One alternative would be to introduce an unsafe `critical_section_unchecked`, but then the entire call stack would be made of unsafe functions. Another alternative would be to introduce something like an `ExecutionContext` token that is available only once per execution context, and require it when calling `critical_section`.
 
 The abstraction becomes like this:
 
@@ -2379,9 +2379,9 @@ pub struct Mutex<T> {
 }
 
 // `Sync` indicates that a type can be accessed concurrently from multiple
-// execution context, and `Send` means that a type can be send from one execution
-// context to another. Mutex is only `Sync` when holding a type that is `Send`.
-// Rust globals required types to be `Sync`.
+// execution contexts, and `Send` means that a type can be sent from one
+// execution context to another. `Mutex` is only `Sync` when holding a type that
+// is `Send`. Rust requires the types of globals to be `Sync`.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
