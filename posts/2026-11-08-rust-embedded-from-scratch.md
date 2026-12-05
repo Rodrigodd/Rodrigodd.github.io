@@ -166,7 +166,7 @@ Disassembly of section .text:
 
 We can see our function has four 16-bit ARM Thumb instructions. The instructions are saving the frame pointer (`r7`) and link register (`lr`) on the stack, updating the frame pointer to the new frame, and then jumping into the loop, which just jumps back to itself indefinitely[^opt].
 
-[^opt]: If we compile with optimizations (`cargo build --release --target=...`) the two jumps would become one and the frame pointer update should be omitted (although at the time of writing [the frame pointer omission for thumb targets is always disabled][bug] in `rustc`).
+[^opt]: If we compile with optimizations (`cargo build --release --target=...`) the two jumps would become one and the frame pointer update should be omitted (although in Rust 1.100, the version used in this post, [`rustc` never omits the frame pointer on Thumb targets][bug]).
 
 [bug]: https://github.com/rust-lang/rust/issues/157163
 
@@ -189,14 +189,14 @@ Now, to tell the linker where the code, static data and runtime data should be s
 
 `rustc` first compiles the code to **object files** with relocatable code, which means all addresses the instructions refer to are just dummy addresses, and later it invokes a linker program (for this target, it is [`lld`] by default) to combine them in a single executable file, where all the code is put in different parts of memory, and all instruction addresses are resolved[^pic].
 
-[^pic]: Actually, on most general purpose operating systems the linker does not map the code to specific addresses, but instead generates [position-independent code][pic], which is later patched by a dynamic loader each time the program is loaded in memory, so the code works with any memory mapping. The OS also uses it to do [address space layout randomization (ASLR)][aslr], to mitigate certain vulnerability exploits. But none of that applies to the kind of microcontrollers we are targeting here.
+[^pic]: Actually, on most general purpose operating systems the code is not mapped to specific addresses. Instead, the compiler generates [position-independent code][pic], and the linker produces a position-independent executable, which can be loaded at any address. Then the dynamic loader applies relocations each time the program is loaded in memory. The OS also uses it to do [address space layout randomization (ASLR)][aslr], to mitigate certain vulnerability exploits. But none of that applies to the kind of microcontrollers we are targeting here.
 
 [pic]: https://en.wikipedia.org/wiki/Position-independent_code
 [aslr]: https://en.wikipedia.org/wiki/Address_space_layout_randomization
 
 [`lld`]: https://lld.llvm.org/
 
-The final executable file (and the intermediate object files) organizes its content in *sections*, which are mapped to segments. Later the programming tool parses those to figure out where in flash it should write them.
+Both the intermediate object files and the final executable file organize their content in *sections*, and the executable also maps those sections to *segments*. Later the programming tool parses those to figure out where in flash it should write them.
 
 To explore that, let's first make our Rust program a little more interesting:
 
@@ -457,9 +457,9 @@ Anyway, now that we have everything correctly positioned in memory, we are alrea
 
 # Runtime initialization
 
-First thing we need to know is where the CPU will first start executing code. For ARM based microcontrollers, the initial [Stack Pointer (SP)][stack-pointer] and initial [Program Counter (PC)][program-counter] are read from the **vector table**, which is read relative to the vector table offset register `VTOR` (see section B1.5.5 of the [ARMv6-M Architecture Reference Manual]). The vector table also contains the function pointer for each exception handler the microcontroller supports, like `Reset` (which is also the initial PC), `HardFault`, etc., and for each external interrupt (see B1.5.3 of the manual).
+First thing we need to know is where the CPU will first start executing code. For ARM Cortex-M based microcontrollers, the initial [Stack Pointer (SP)][stack-pointer] and initial [Program Counter (PC)][program-counter] are read from the **vector table**, which is read relative to the vector table offset register `VTOR` (see section B1.5.5 of the [ARMv6-M Architecture Reference Manual]). The vector table also contains the function pointer for each exception handler the microcontroller supports, like `Reset` (which is also the initial PC), `HardFault`, etc., and for each external interrupt (see B1.5.3 of the manual).
 
-For the PIC32CM6408PL10048 in particular, on reset it runs some initialization code from the Boot ROM memory (see sections 6.4.1 and 6.5.4.5 of the datasheet), and after that sets VTOR to the start of FLASH. It also reserves 32 external interrupts.
+For the PIC32CM6408PL10048 in particular, on reset it runs some initialization code from the Boot ROM memory (see sections 6.4.1 and 6.5.4.5 of the datasheet), and after that sets VTOR to the start of FLASH, and loads the initial SP and PC from the vector table there. It also reserves 32 external interrupts.
 
 [program-counter]: https://en.wikipedia.org/wiki/Program_counter
 [stack-pointer]: https://en.wikipedia.org/wiki/Stack_register
@@ -659,7 +659,7 @@ extern "C" fn main() {}
 
 [asm-directives]: https://sourceware.org/binutils/docs/as/Pseudo-Ops.html
 
-In the above code we use inline assembly to define the `_start` routine, which zeroes the `.bss` section, copies the `.data` from FLASH to SRAM, and finally calls `fn main`.
+In the above code we use assembly to define the `_start` routine, which zeroes the `.bss` section, copies the `.data` from FLASH to SRAM, and finally calls `fn main`.
 
 We need to add the `#[unsafe(no_mangle)]` attribute so this function generates a symbol named exactly `main`, and `extern "C"` to specify its [calling convention]. The calling convention defines what machine code needs to do to call the function. By default, Rust functions use an unstable calling convention, so we instead specify it to use the *C calling convention*, which is stable per target, so we can know the assembly required to call it. In this simple case, just running the branch-and-link (`bl`) instruction is enough.
 
@@ -891,7 +891,7 @@ extern "C" fn main() {
 
 Notice that this function is still not safe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (here it would be an interrupt), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
 
-[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific to our microcontroller, and on it the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per se (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the race may be considered a data race, and therefore unsound.
+[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific to our microcontroller, and on it the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per se (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the function would be unsound, and the race could be considered a data race.
 
 [Data Races and Race Conditions]: https://doc.rust-lang.org/nomicon/races.html
 
@@ -986,7 +986,7 @@ Our application only needs to use `unsafe` once to get an instance of `PORT`, th
 
 ## Full(ier) PORT abstraction
 
-Of course the previous code is very contrived, you would never expose a safe abstraction for a single pin. The natural path is to make an abstraction that models the entire PORT peripheral.
+Of course the previous code is very contrived, you would never expose a safe abstraction for only a single pin. The natural path is to make an abstraction that models the entire PORT peripheral.
 
 First we can declare some structs to represent the register block:
 
@@ -1374,11 +1374,12 @@ impl SysTick {
         0xE000E010 as *mut SysTickRegisterBlock
     }
 
-    /// Initialize the timer with the given period, and optionally enable
-    /// the SysTick exception.
+    /// Initialize the timer to count to 0 every `period` clock cycles, and
+    /// optionally enable the SysTick exception.
     pub fn init(&mut self, period: u32, tick_interrupt: bool) {
         self.write_control(false, false);
-        self.write_reload_value(period);
+        // The counter goes from RELOAD to 0, so a period is RELOAD + 1 cycles.
+        self.write_reload_value(period - 1);
         self.reset_counter();
         self.read_control();
         self.write_control(true, tick_interrupt);
@@ -1658,7 +1659,7 @@ SECTIONS {
 ENTRY(Reset)
 ```
 
-We use the `KEEP` statement because by default the linker drops a section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside an `extern` block, but don't actually implement them. That is so we can implement the interrupt handlers from the application.
+We use the `KEEP` statement because `rustc` passes `--gc-sections` to the linker by default, which makes it drop any section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside an `extern` block, but don't actually implement them. That is so we can implement the interrupt handlers from the application.
 
 Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work.[^exception-abi]
 
@@ -1674,7 +1675,6 @@ unsafe extern "C" fn default_exception_handler() {}
 Then in the linker script we can use the `PROVIDE` statement to make this exception handler be the fallback symbol for any undefined exception handler. When the application code actually provides the interrupt implementation, the `PROVIDE` statement has no effect:
 
 ```linkerscript source="linker.ld@Timer and Interrupts"
-PROVIDE(Reset = DefaultExceptionHandler);
 PROVIDE(NMI = DefaultExceptionHandler);
 PROVIDE(HardFault = DefaultExceptionHandler);
 PROVIDE(SVCall = DefaultExceptionHandler);
@@ -1723,7 +1723,7 @@ If I had a precise enough ammeter I could check that the microcontroller is now 
 
 Okay, next thing we will do is wait for a button press using interrupts. My board has a button named SW0 connected to pin PB03. When the button is open (not pressed) the pin floats and when it is closed (pressed) the pin is connected to GND with a 1kΩ series resistor. To make it not float when open we need to enable the microcontroller pin's pull-up resistor.
 
-Let's start by just reading the button using the PORT peripheral, before setting up the interrupts. To read a pin we need to not only configure `DIR` as input, but enable the input buffer in `PINCFG`, and then read the value from `IN`. We also need to enable the pull-up in `PINCFG`.
+Let's start by just reading the button using the PORT peripheral, before setting up the interrupts. To read a pin we need to not only configure `DIR` as input, but enable the input buffer in `PINCFG`, and then read the value from `IN`. We also need to enable the pull-up in `PINCFG`, which only works when `OUT` is set to 1.
 
 For that we need some extra methods in our `PORT` type:
 
@@ -1851,7 +1851,7 @@ If we test our application now, we can see the LED blinking fast when we press t
 </video>
 </p>
 
-But notice one problem: we only read the button input before toggling the LED, so if we press the button right after the LED toggles we may need to wait up to 1 second for the application to detect the press. To avoid this, we need to configure pin interrupts.
+But notice one problem: we only read the button input once per toggle, right after toggling the LED, so if we press the button right after the LED toggles we may need to wait up to 1 second for the application to detect the press. To avoid this, we need to configure pin interrupts.
 
 # Handling Pin Interrupts
 
@@ -2266,7 +2266,7 @@ With this, if you press the button the EIC interrupt flag should activate, makin
 
 But if we do nothing in the interrupt and just return from it, the interrupt flag will continue to be active, so the interrupt will trigger again, even if we release the button, effectively freezing the microcontroller.
 
-So we need to override the default interrupt handler with one that clears the pending flag of the EIC peripheral. We can also invert the interrupt from level low to level high, so it only interrupts again when the button is released.
+So we need to override the default interrupt handler with one that clears the pending flag of the EIC peripheral. We also need to invert the interrupt from level low to level high. This way it only interrupts again when the button is released.
 
 And we can also set a global variable to keep track of the button state so we can read it from `main` after each `wait_for_interrupt`.
 
@@ -2343,9 +2343,9 @@ One problem though: we need access to a `&mut EIC` from the interrupt handler, b
 
 To properly handle that, we could either make the methods in `EIC` guarantee internal synchronization, so we can freely share it and even make multiple instances of it, or we can externally guarantee exclusive access to `EIC` when accessing it. We will do the second one, as it is more easily translated to any other type we may need to share with an interrupt handler, and implementing internal synchronization would likely require it anyway.
 
-To guarantee exclusive access on our microcontroller, we just need to disable all interrupts. That way we can be sure that no interrupt will happen while accessing `EIC`. After we finish accessing the type, we can re-enable the interrupts. This section of code that acquires exclusive access to a resource is called a *critical section*.
+Our microcontroller has a single core, so to guarantee exclusive access we just need to disable all interrupts. That way we can be sure that no interrupt will happen while accessing `EIC`. After we finish accessing the type, we can re-enable the interrupts. This section of code that acquires exclusive access to a resource is called a *critical section*.
 
-One thing worth knowing about ARM processors is that each interrupt or exception may have a different priority level. So even during an interrupt handler another interrupt handler of greater priority can trigger. For an ARMv6-M architecture, the priority levels go from -3 (highest) to 3 (lowest). The NMI and HardFault exceptions have fixed priorities of -2 and -1, and the rest have a configurable priority from 0 to 3. When an exception/interrupt handler executes, the execution priority level increases to the handler priority, disabling all interrupt handlers of equal or lower priority.
+One thing worth knowing about ARM Cortex-M processors is that each interrupt or exception may have a different priority level. So even during an interrupt handler another interrupt handler of greater priority can trigger. For an ARMv6-M architecture, the priority levels go from -3 (highest) to 3 (lowest). The NMI and HardFault exceptions have fixed priorities of -2 and -1, and the rest have a configurable priority from 0 to 3. When an exception/interrupt handler executes, the execution priority level increases to the handler priority, disabling all interrupt handlers of equal or lower priority.
 
 To disable interrupts we set the special register PRIMASK to 1. This increases the priority level to 0. Note that this means that the NMI and HardFault exceptions are still active, so those exception handlers cannot use this mechanism to acquire exclusive access to the resource.
 
