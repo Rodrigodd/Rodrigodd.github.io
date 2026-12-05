@@ -164,7 +164,7 @@ Disassembly of section .text:
    200ea: e7fe         	b	0x200ea <_start+0x6>    @ imm = #-0x4
 ```
 
-We can see our function has ARM Thumb instructions, most of which are 16-bit. The instructions are saving the frame pointer (`r7`) and link register (`lr`) on the stack, updating the frame pointer to the new frame, and then jumping into the loop, which just jumps back to itself indefinitely[^opt].
+We can see our function has four 16-bit ARM Thumb instructions. The instructions are saving the frame pointer (`r7`) and link register (`lr`) on the stack, updating the frame pointer to the new frame, and then jumping into the loop, which just jumps back to itself indefinitely[^opt].
 
 [^opt]: If we compile with optimizations (`cargo build --release --target=...`) the two jumps would become one and the frame pointer update should be omitted (although at the time of writing [the frame pointer omission for thumb targets is always disabled][bug] in `rustc`).
 
@@ -891,15 +891,15 @@ extern "C" fn main() {
 
 Notice that this function is still not safe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (here it would be an interrupt), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
 
-[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific to our microcontroller, and on it the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per se (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the race would be considered unsound.
+[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific to our microcontroller, and on it the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per se (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the race may be considered a data race, and therefore unsound.
 
 [Data Races and Race Conditions]: https://doc.rust-lang.org/nomicon/races.html
 
 [^update-dir-out]: This PIC32 also has the `DIRSET`, `OUTCLR`, `OUTSET` and other registers that would allow implementing this function without a read-modify-write non-atomic operation, but I chose this implementation for the sake of example.
 
-This would be a race condition. But Rust was built to make exactly that kind of bug impossible. The main problem here is that the PORT registers are globally accessible, so we need a way to coordinate the access to them so it is never done concurrently. If we achieve that, we can remove the `unsafe` mark from the function, making all callers of the function safe.
+This would be a data race. But Rust was built to make exactly this kind of bug impossible. The main problem here is that the PORT registers are globally accessible, so we need a way to coordinate the access to them so it is never done concurrently. If we achieve that, we can remove the `unsafe` mark from the function, making all callers of the function safe.
 
-We could introduce a runtime check using a Mutex lock or something, but Rust can do better. First we create a type `PORT`, representing our peripheral, in a new module named `port`:
+We could introduce a runtime check using a Mutex lock or something, but we can do better. We can use the Rust type system to make PORT no longer be globally accessible, then use the usual Rust *borrowing mechanisms* to make every access safe, with zero runtime overhead. First we create a type `PORT`, representing our peripheral, in a new module named `port`:
 
 ```rust source="src/main.rs@Adding safe abstractions"
 mod port;
@@ -959,7 +959,7 @@ fn set_led0(_port: &mut PORT, on: bool) {
 
 The `PORT` type is designed in such a way that only a single instance of it exists at a time. This property should be guaranteed by whoever calls `PORT::steal()`, so this function is unsafe.
 
-Then later `set_led0` receives a `&mut PORT`. In Rust, `&mut PORT` means *exclusive reference* to `PORT`, that means that Rust guarantees, in its language semantics, that `set_led0` is the only piece of code that has an active reference to the single instance of `PORT`, hence it is totally safe to access `DIR01` and `OUT01`, as any other piece of code (like an interrupt handler) cannot be holding a reference to `PORT`.
+Then later `set_led0` receives a `&mut PORT`. In Rust, `&mut PORT` means *exclusive reference* to `PORT`, that means that Rust guarantees, in its language semantics, that `set_led0` is the only function that has an active reference to the single instance of `PORT`, hence it is totally sound to access `DIR01` and `OUT01`, as any other execution context (like an interrupt handler) cannot be also holding a reference to `PORT`.
 
 Main then becomes:
 
@@ -1662,7 +1662,7 @@ We use the `KEEP` statement because by default the linker drops a section with n
 
 Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work.[^exception-abi]
 
-[^exception-abi]: Some ARM exception handlers pass some extra info in registers or stack, so a trampoline is still required to access them.
+[^exception-abi]: Some ARM exception handlers pass some extra info in registers or stack. They are still compatible with the calling convention, but a trampoline is still required to access that info.
 
 The way it is now, the application code would need to implement all interrupt handlers, otherwise an "undefined symbol" error would happen on linking. To avoid that we can adjust our linker script to provide a fallback implementation. First we define that default handler in our HAL crate:
 
@@ -2361,7 +2361,9 @@ exception handlers, so they don't break our code invariants. And we read PRIMASK
 to check if the interrupts are not already disabled, otherwise the code may
 re-enable the interrupts or create a second `CriticalSection` while inside another
 critical section. In both cases the code `panic!`s, diverting the execution to
-the `panic_handler` we declared at the start of the post.
+the `panic_handler` we declared at the start of the post[^critical-section-runtime-cost].
+
+[^critical-section-runtime-cost]: those checks are required to make calling the `critical_section` safe, but they have the disadvantage of introducing runtime and code size overhead. Alternatives would be to introduce a unsafe `critical_section_unchecked`, but then the entire call stack would be made of unsafe functions. Another alternative would be to introduce something like a `ExecutionContext` token that is available only once per execution context, and require it when calling `critical_section`.
 
 The abstraction becomes like this:
 
@@ -2375,6 +2377,11 @@ pub struct Mutex<T> {
     // special `UnsafeCell` type.
     inner: UnsafeCell<T>,
 }
+
+// `Sync` indicates that a type can be accessed concurrently from multiple
+// execution context, and `Send` means that a type can be send from one execution
+// context to another. Mutex is only `Sync` when holding a type that is `Send`.
+// Rust globals required types to be `Sync`.
 unsafe impl<T: Send> Sync for Mutex<T> {}
 
 impl<T> Mutex<T> {
