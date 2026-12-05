@@ -2264,13 +2264,15 @@ fn config_sw0_interrupt(
 }
 ```
 
+We use level detection because edge detection requires the EIC to be clocked by a generic clock (GCLK), which would be yet another peripheral to configure.
+
 With this, if you press the button the EIC interrupt flag should activate, making the microcontroller jump to the interrupt handler!
 
 But if we do nothing in the interrupt and just return from it, the interrupt flag will continue to be active, so the interrupt will trigger again, even if we release the button, effectively freezing the microcontroller.
 
 So we need to override the default interrupt handler with one that clears the pending flag of the EIC peripheral. We also need to invert the interrupt from level low to level high. This way it only interrupts again when the button is released.
 
-And we can also set a global variable to keep track of the button state so we can read it from `main` after each `wait_for_interrupt`.
+And we can also set a global variable to keep track of the button state so we can read it from `main` after each `wait_for_interrupt`. We use an `AtomicBool` for that, because a global shared between `main` and an interrupt handler can only be safely modified through a shared reference if it has some form of synchronization (a `static mut` would require `unsafe` on every access). ARMv6-M has no atomic read-modify-write instructions, but atomic loads and stores are all we need here, and `Ordering::Relaxed` is enough, since we don't use the flag to synchronize access to any other data.
 
 At the end the code becomes:
 
@@ -2463,6 +2465,8 @@ fn enable_interrupts() {
     unsafe { asm!("cpsie i") }
 }
 ```
+
+Notice that, unlike the busy-loop delay we wrote earlier, the `asm!` blocks that disable and enable the interrupts don't use `options(nomem)`. Without it, the compiler must assume that the assembly may read and write any memory, so it acts as a compiler barrier: the compiler cannot move the memory accesses inside the critical section to outside of it.
 
 Then in our application we declare a global `static SHARED_EIC: Mutex<Option<EIC>>`, in `main` we move the `EIC` we have to this global, and when we need to access it we use a `critical_section`:
 
