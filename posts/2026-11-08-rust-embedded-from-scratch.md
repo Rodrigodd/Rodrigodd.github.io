@@ -10,7 +10,7 @@ image: /assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp
 <!-- [!TODO] -->
 <!-- - Make the repository public -->
 
-I recently got a small ARM-based microcontroller, and I thought it would be a good opportunity to learn the fundamentals of ARM-based microcontrollers at a deeper level, and how to write Rust code for them.
+I recently got a small microcontroller, and I thought it would be a good opportunity to learn the fundamentals of ARM-based microcontrollers at a deeper level, and how to write Rust code for them.
 
 Throughout this post, I will go over how to create a Rust application for a microcontroller without relying on any third-party solutions. I will try not to assume any prior knowledge of microcontrollers or Rust on the reader's part, so I hope you can follow along even if you are not familiar with them (though the post will not teach you Rust).
 
@@ -20,7 +20,7 @@ All the code in this post can be found in [this repository], and many code block
 
 ## Knowing Your Target
 
-First thing, we need to know what kind of hardware we are targeting. In my case, I have a [Microchip's PIC32CM PL10 Curiosity Nano Evaluation Kit][devkit], which includes the [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), an LED, a button and a capacitive touch button.
+First thing, we need to know what kind of hardware we are targeting. In my case, I have a [Microchip PIC32CM PL10 Curiosity Nano Evaluation Kit][devkit], which includes the [PIC32CM6408PL10048] microcontroller, a "Nano Debugger" USB interface (for powering and accessing the debug and serial ports of the microcontroller), an LED, a button and a capacitive touch button.
 
 [devkit]: https://www.microchip.com/en-us/development-tool/ev10p22a
 [PIC32CM6408PL10048]: https://www.microchip.com/en-us/product/pic32cm6408pl10048
@@ -40,9 +40,9 @@ Besides the ISA, this core implementation also specifies some memory mapped core
 
 ## Compiling Code to ARMv6-M
 
-By default, the Rust compiler builds to the same ISA as the platform it is currently running on. To tell the compiler to build to another ISA we need to pass a **target tuple** (historically called *target triples*) to it. The target tuple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). For example, Windows and GNU/Linux may run on the same ISA, but they are identified by different target tuples (`x86_64-pc-windows-msvc` vs `x86_64-unknown-linux-gnu`).
+By default, the Rust compiler builds for the same ISA as the platform it is currently running on. To tell the compiler to build for another ISA we need to pass a **target tuple** (historically called *target triples*) to it. The target tuple specifies not only the ISA, but the overall platform (which includes calling conventions, the binary interface, system libraries, etc.). For example, Windows and GNU/Linux may run on the same ISA, but they are identified by different target tuples (`x86_64-pc-windows-msvc` vs `x86_64-unknown-linux-gnu`).
 
-In the case of ARMv6-M, we will use the target tuple [`thumbv6m-none-eabi`], which is the bare-metal ISA, with no specific platform on top. We can use the `--target` option to tell `rustc` or `cargo` the target tuple we want to compile to.
+In the case of ARMv6-M, we will use the target tuple [`thumbv6m-none-eabi`], which targets the ARMv6-M ISA on bare metal, with no specific platform on top. We can use the `--target` option to tell `rustc` or `cargo` the target tuple we want to compile to.
 
 [`thumbv6m-none-eabi`]: https://doc.rust-lang.org/rustc/platform-support/thumbv6m-none-eabi.html
 
@@ -176,7 +176,7 @@ To make it flashable we need to specify where exactly the binary data and runtim
 
 ## Configuring the Linker
 
-First, let's configure our cargo project so it builds to our desired target by default, without needing to pass `--target` every time. We will use the same setup to specify additional parameters shortly below.
+First, let's configure our cargo project so it builds to our desired target by default, without needing to pass `--target` every time. We will also use this file to specify additional parameters later.
 
 We add a `.cargo/config.toml` file, specifying the `build.target` option:
 
@@ -306,7 +306,7 @@ The `.bss` section indicates modifiable data that is zero initialized. This sect
 
 There is also the `.ARM.exidx`, which stores unwind information, used for unwinding stack frames during the execution of a `panic!`, for example. Rust doesn't support unwinding on this target by default, so we will not use this section.
 
-After the sections, there is a list of program headers, which describe how the sections should actually be loaded in memory by the operating system, or in our case, how the programming tool loads the sections into flash.
+After the sections, there is a list of program headers, which describe how the segments (and the sections within them) should actually be loaded in memory by the operating system, or in our case, how the programming tool loads them into flash.
 
 Currently those sections are just being mapped to addresses around 0x00010000, 0x00020000, etc. We need to make them point to the actual memory map of our microcontroller.
 
@@ -318,7 +318,7 @@ If we open the [datasheet for PIC32CM6408PL10048][datasheet] at section *4.3 Pro
 
 [datasheet]: https://ww1.microchip.com/downloads/aemDocuments/documents/MCU08/ProductDocuments/DataSheets/PIC32CM6408PL10-028-032-048-064-DataSheet-DS40002667.pdf
 
-To pass that info to lld (and any other GNU ld compatible linker) we need to pass the following linker script:
+To pass that info to lld (and any other GNU ld compatible linker) we need to write the following linker script:
 
 ```linkerscript source="linker.ld@Configuring the Linker"
 /* We declare our two memory regions */
@@ -362,13 +362,13 @@ SECTIONS {
 }
 ``` 
 
-In the script we declare our two memory regions, declare the output sections and where they should be located. To learn more about how linker scripts work, I recommend [this article by mcyoung][linker_script_blog], and check out the [ld documentation][ld_script] for details.
+In the script we declare our two memory regions, declare the output sections and where they should be located. To learn more about how linker scripts work, I recommend [this article by mcyoung][linker_script_blog], and the [ld documentation][ld_script] for details.
 
 [linker_script_blog]: https://mcyoung.xyz/2021/06/01/linker-script
 [ld_script]: https://sourceware.org/binutils/docs/ld/Scripts.html
 [lld_script]: https://lld.llvm.org/ELF/linker_script.html
 
-Then we configure `cargo` to pass an extra option to `rustc`, which will pass an extra flag to the linker, which tells it to use our linker script:
+Then we configure `cargo` to pass an extra option to `rustc`, so that it passes a flag to the linker telling it to use our linker script:
 
 ```toml source=".cargo/config.toml@Configuring the Linker"
 [build]
@@ -547,7 +547,7 @@ Hex dump of section '.vector_table':
   0x0c0000b0 00000000 00000000 00000000 00000000 ................
 ```
 
-We can see that `.vector_table` is positioned at 0x0c000000 and its hexdump contains 0x20002000 and 0x0c0000c1 (the bytes are inverted due to [little-endianness]), which is the end of SRAM and the value of the `_start` symbol, respectively.
+We can see that `.vector_table` is positioned at 0x0c000000 and its hexdump contains 0x20002000 and 0x0c0000c1 (the bytes are reversed due to [little-endianness]), which is the end of SRAM and the value of the `_start` symbol, respectively.
 
 [little-endianness]: https://en.wikipedia.org/wiki/Endianness
 
@@ -685,7 +685,7 @@ extern "C" fn main() {
 
 In the world of embedded software development, the equivalent of a Hello World program is a program that blinks an LED. You could also print a `Hello World` but you would need to have at least a serial interface working before that. Blinking an LED requires much less.
 
-My board includes an LED, named LED0, connected between pin PB02 of the microcontroller, and the MCU voltage source, with a 1kΩ resistor in series. So, if we configure that pin to a low voltage level, the LED should conduct current and light up, and turn off on a high level.
+My board includes an LED, named LED0, connected between pin PB02 of the microcontroller and the MCU voltage source, with a 1 kΩ resistor in series. So, if we configure that pin to a low voltage level, the LED should conduct current and light up, and turn off on a high level.
 
 To control the pin voltage level this microcontroller has the PORT peripheral (see section 27 of the datasheet). It allows configuring how each pin of the microcontroller behaves.
 
@@ -716,7 +716,7 @@ extern "C" fn main() {
 
 We create pointers to each register by casting its literal address to a raw pointer, and store them in `const`s. We then use `write_volatile` to set bit 2 of `DIR01` as 1, and the corresponding bit of `OUT01` as 0. That should make the LED turn on. We need to use `write_volatile` here because those writes generate side-effects in the hardware, otherwise the compiler assumes writes have no side-effect and may optimize them away.
 
-Also note that we are using raw pointers, which have no guarantee of validity, so writing to them is an unsafe operation in Rust, so we need to wrap them in an unsafe block and manually verify that the operation is actually correct (or in other words *sound*).
+Also note that we are using raw pointers, which have no guarantee of validity, so writing to them is an unsafe operation in Rust. We need to wrap them in an unsafe block and manually verify that the operation is actually correct (or in other words *sound*).
 
 In Rust the use of `unsafe` code is strongly discouraged unless absolutely necessary. So requiring it every time we need to change a pin output level would be very bad. We will later explore how we can encapsulate that unsafety away behind a safe abstraction we can reuse.
 
@@ -761,9 +761,9 @@ pub fn delay_1s() {
 }
 ```
 
-It sets pin 2 direction as output, then toggles the output level between 0 and 1 every second. I also used some assembly to decrement a counter 1.33 million times, which should be 1 second of delay at the CPU clock frequency of 4MHz[^freq].
+It sets the PB02 direction as output, then toggles the output level between 0 and 1 every second. I also used some assembly to decrement a counter 1.33 million times, which should be 1 second of delay at the CPU clock frequency of 4 MHz[^freq].
 
-[^freq]: 4MHz is the default clock frequency when exiting boot, but it is also possible to configure it up to 24MHz, which would impact this delay code.
+[^freq]: 4 MHz is the default clock frequency when exiting boot, but it is also possible to configure it up to 24 MHz, which would impact this delay code.
 
 Now we finally have a program worth flashing onto our device!
 
@@ -773,9 +773,9 @@ The flashing method varies between devices. The microcontroller could have a boo
 
 ARM based microcontrollers, like our PIC32CM, normally have dedicated pins that give access to its On-Chip Debugger (OCD), that allows debugging and flashing the device. Our microcontroller uses the Serial Wire Debug (SWD) interface (a standard interface defined by ARM) that consists of two wires, SWDIO (data) and SWCLK (clock). To make use of it, it is required to connect those signals (plus GND, VCC and RESET) to a debugging probe device, like a J-Link.
 
-Fortunately many development kits, including mine, include a built-in debugging probe, that provides a USB interface to the microcontroller's debug interface. My board includes a Microchip Nano Debugger debugging probe, which provides a CMSIS-DAP interface.
+Fortunately many development kits, including mine, come with a built-in debugging probe that provides a USB interface to the microcontroller's debug interface. My board includes a Microchip Nano Debugger debugging probe, which provides a CMSIS-DAP interface.
 
-CMSIS is a set of tools and standards defined by ARM to provide more consistent support across all ARM devices. The CMSIS-DAP standard defines the communication interface with a debug probe, so any compatible programming tool should be able to communicate with any compatible debug probe. So there are many tools that would allow us to flash our device, like the ones provided by Microchip themselves, or open source tools like [OpenOCD], [pyOCD] and [probe-rs].
+CMSIS is a set of tools and standards defined by ARM to provide more consistent support across all ARM devices. The CMSIS-DAP standard defines the communication interface with a debug probe, so any compatible programming tool should be able to communicate with any compatible debug probe. So there are many tools that would allow us to flash our device, like the ones provided by Microchip itself, or open source tools like [OpenOCD], [pyOCD] and [probe-rs].
 
 [OpenOCD]: https://openocd.org/
 [pyOCD]: https://pyocd.io/
@@ -889,9 +889,9 @@ extern "C" fn main() {
 }
 ```
 
-Notice that this function is still not safe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (here it would be an interrupt), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
+Notice that this function is still unsafe[^maybe-safe], because it does a non-atomic operation on those registers[^update-dir-out]. If another piece of code runs concurrently between a read and its corresponding write (here it would be an interrupt), and that other piece of code updates another bit of the register, that update would be discarded when the write then executes.
 
-[^maybe-safe]: This function is not *necessarily* unsafe, this code is specific to our microcontroller, and on it the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per se (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the function would be unsound, and the race could be considered a data race.
+[^maybe-safe]: This function is not *necessarily* unsafe. This code is specific to our microcontroller, on which the reads and writes performed here are atomic, so Rust memory safety is not violated, as race conditions are not considered unsafe per se (see [Data Races and Race Conditions]). But this kind of race can cause some safety invariants relied upon by another piece of unsafe code to not hold, in which case the function would be unsound, and the race could be considered a data race.
 
 [Data Races and Race Conditions]: https://doc.rust-lang.org/nomicon/races.html
 
@@ -1015,7 +1015,7 @@ struct PORTGroupRegisterBlock {
 }
 ```
 
-Notice that we use the attribute `repr(C)` and `repr(C, align(0x80))` to make sure the fields are laid out in memory with the exact offsets of the registers in the real hardware peripheral. Without `repr(C)`, Rust is allowed to reorder the fields to optimize the struct layout (or for any other reason).
+Notice that we use the attributes `repr(C)` and `repr(C, align(0x80))` to make sure the fields are laid out in memory with the exact offsets of the registers in the real hardware peripheral. Without `repr(C)`, Rust is allowed to reorder the fields to optimize the struct layout (or for any other reason).
 
 Then we update our `PORT` type with methods and types that give a safe and convenient abstraction over the PORT peripheral.
 
@@ -1349,7 +1349,7 @@ The ARMv6-M SysTick timer is a simple 24-bit counter. It basically has 3 registe
 - **Reload value register (SYST_RVR)**: every time the timer counts to 0 it wraps back to this value.
 - **Current value register (SYST_CVR)**: returns the current count on read, and resets the counter to 0 on write.
 
-It also has a calibration register that optionally contains a reference reload value for 10ms timing, plus info like whether an external reference clock is implemented. But those are not available in the PIC32CM PL10.
+It also has a calibration register that optionally contains a reference reload value for 10 ms timing, plus info like whether an external reference clock is implemented. But those are not available in the PIC32CM PL10.
 
 Based on that we can already create an abstraction for SysTick:
 
@@ -1542,7 +1542,7 @@ pub fn delay_1s(sys_tick: &mut SysTick) {
 
 Nice! We are still busy-looping in `while !sys_tick.has_counted_to_zero() {}`, but we could now run some other code inside that loop without messing with our time counting. Or, we could instead execute a *Wait for Interrupt* (WFI) or *Wait for Event* (WFE) instruction to make our microcontroller enter a lower power mode until the timer triggers an interrupt.
 
-For that to work we need to implement the SysTick exception handler, otherwise our code crashes when the interrupt happens. Let's also take this opportunity to implement all exception handlers.
+For that to work we need to implement the SysTick exception handler, otherwise our code crashes when the interrupt happens. Let's also take this opportunity to properly fill in the whole vector table.
 
 Previously we implemented only the initial stack pointer and the `Reset` exception handler, directly in the linker script. We can instead make an array in Rust with all exception handlers, put it in a special section, and then use the linker to put it in the correct place.
 
@@ -1717,11 +1717,11 @@ fn wait_for_interrupt() {
 
 With this, the microcontroller should now be drawing less power[^power]!
 
-[^power]: According to the datasheet, it should go from ~5mA of current to ~1mA, considering that I am using the internal clock source. But the datasheet only provides values for 24MHz, and we are running at the default of 4MHz, so it is probably quite less than that. I would measure it myself, but it requires some hardware modifications to the devkit.
+[^power]: According to the datasheet, it should go from ~5 mA of current to ~1 mA, considering that I am using the internal clock source. But the datasheet only provides values for 24 MHz, and we are running at the default of 4 MHz, so it is probably considerably less than that. I would measure it myself, but it requires some hardware modifications to the devkit.
 
 ## Reading Buttons
 
-Okay, next thing we will do is wait for a button press using interrupts. My board has a button named SW0 connected to pin PB03. When the button is open (not pressed) the pin floats and when it is closed (pressed) the pin is connected to GND with a 1kΩ series resistor. To make it not float when open we need to enable the microcontroller pin's pull-up resistor.
+Okay, next thing we will do is wait for a button press using interrupts. My board has a button named SW0 connected to pin PB03. When the button is open (not pressed) the pin floats and when it is closed (pressed) the pin is connected to GND with a 1 kΩ series resistor. To make it not float when open we need to enable the microcontroller pin's pull-up resistor.
 
 Let's start by just reading the button using the PORT peripheral, before setting up the interrupts. To read a pin we need to not only configure `DIR` as input, but enable the input buffer in `PINCFG`, and then read the value from `IN`. We also need to enable the pull-up in `PINCFG`, which only works when `OUT` is set to 1.
 
@@ -1855,7 +1855,7 @@ But notice one problem: we only read the button input once per toggle, right aft
 
 ## Handling Pin Interrupts
 
-For interrupts to work we need to get a couple more peripherals working:
+For interrupts to work we need to get a few more peripherals working:
 
 - **Nested Vectored Interrupt Controller (NVIC)**: this is an ARM core peripheral, which allows enabling interrupts, and setting their priority.
 - **External Interrupt Controller (EIC)**: allows configuring interrupts for EXTINT lines, like enabling edge or level detection, and filtering.
@@ -2175,7 +2175,7 @@ impl TryFrom<u8> for EicSensing {
 }
 ```
 
-And our new `PORT` API for configuring the pin matrix:
+And our new `PORT` API for configuring the pin multiplexer:
 
 ```rust source="pic32cm6408pl10-hal/src/port.rs@Button interrupts" collapse
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -2517,7 +2517,7 @@ If we compile and flash our application, the behavior should be exactly the same
 
 ## Conclusion
 
-We could explore many more features of embedded development in Rust, like serial communication, Direct Memory Access (DMA), using procedural macros for safer abstraction, async Rust, etc. But this post is already pretty big, and I think we have already explored the fundamentals.
+We could explore many more features of embedded development in Rust, like serial communication, Direct Memory Access (DMA), using procedural macros for safer abstractions, async Rust, etc. But this post has already gotten pretty big, and I think we have already explored the fundamentals.
 
 One thing that I should make clear is that, when doing embedded development with Rust, you of course don't need to write everything from scratch as shown above. For a start you can use the crate [cortex-m-rt] for initializing any Cortex-M based microcontroller, and similar crates to get safe wrappers for the core peripherals. It also provides procedural macros that give a much safer abstraction for the `main` function and interrupt handlers. There are also full HAL crates for some microcontrollers, like the [stm32-hal] crate.
 
