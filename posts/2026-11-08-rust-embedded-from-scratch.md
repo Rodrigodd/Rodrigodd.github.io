@@ -10,11 +10,11 @@ image: /assets/embedded-rust-from-scratch/pic32cm-pl-curiosity-nano.webp
 <!-- [!TODO] -->
 <!-- - Make the repository public -->
 
-I recently got a small ARM-based microcontroller, and I thought it would be a good opportunity to learn the fundamentals of ARM-based microcontrollers at a deeper level, and also how to write Rust code (or any code even) for them.
+I recently got a small ARM-based microcontroller, and I thought it would be a good opportunity to learn the fundamentals of ARM-based microcontrollers at a deeper level, and how to write Rust code for them.
 
-In this post, I will go over how to create a Rust application for a microcontroller without relying on any third-party solution, and then flash it onto a device. Throughout the post, I will try to avoid assuming any prior knowledge of microcontrollers or Rust on the reader's part (though I will not teach you Rust).
+Throughout this post, I will go over how to create a Rust application for a microcontroller without relying on any third-party solutions. I will try not to assume any prior knowledge of microcontrollers or Rust on the reader's part, so I hope you can follow along even if you are not familiar with them (though the post will not teach you Rust).
 
-All the code in this post can be found in [this repository], and many code blocks have a direct link to a specific revision of a file in that repository.
+All the code in this post can be found in [this repository], and many code blocks include a direct link to a specific revision of the corresponding file.
 
 [this repository]: https://github.com/Rodrigodd/embedded-rust-from-scratch 
 
@@ -1656,7 +1656,7 @@ SECTIONS {
 ENTRY(Reset)
 ```
 
-We use the `KEEP` statement because by default the linker drops a section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside an `extern` block, but do not actually implement them. That is so we can implement the interrupt handlers from the application.
+We use the `KEEP` statement because by default the linker drops a section with no symbol inside it being referenced. Notice that in the Rust code we only declare each symbol inside an `extern` block, but don't actually implement them. That is so we can implement the interrupt handlers from the application.
 
 Another thing to notice is that we are using `extern "C"` as the ABI of those functions. That is because in the ARMv6-M architecture, the C ABI and the ABI that the processor itself uses to call the interrupt handler are the same. They are not always aligned, in which case we would have to write a trampoline function in assembly to make it work.[^exception-abi]
 
