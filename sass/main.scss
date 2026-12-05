@@ -6,8 +6,8 @@
 
 
 @media (prefers-color-scheme: dark) {
-    img {
-        background-color: #CCC;
+    img[src$=".svg"] {
+        filter: brightness(0.7) invert(1) hue-rotate(180deg) brightness(0.9);
     }
 }
 
@@ -21,6 +21,12 @@ pre {
     border-radius: 0;
     background: transparent;
     overflow-x: auto;
+    // Hide the horizontal scrollbar: the block can still be scrolled with a
+    // trackpad, touch, or shift + mouse wheel.
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+        display: none;
+    }
 
     > code {
         display: block;
@@ -31,6 +37,134 @@ pre {
         border: 1px solid $border-color-01;
         border-radius: 3px;
     }
+}
+
+// A code block with a header with the file it comes from (see
+// src/code_source.rs), or with a button to expand it, wrapped in a `div` with
+// them (see `render_code_block` in src/markdown.rs). The header and the button
+// are plain text above and below the code box, outside the `pre`, so they
+// don't scroll with the code.
+.code-block {
+    margin-bottom: $spacing-unit / 2;
+
+    > pre {
+        margin-bottom: 0;
+    }
+}
+
+.code-header,
+.code-collapse-button {
+    padding-left: 4px;
+    color: $brand-color;
+    font-size: 0.8em;
+    font-family: $code-font-family;
+}
+
+.code-header {
+    a,
+    a:visited {
+        color: $brand-color;
+        text-decoration: none;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+}
+
+// A code block with the `collapse` attribute: its code box has a limited
+// height, scrolling vertically, and the button below it expands it to its full
+// height. The button is a `label` wrapping a hidden checkbox, so it works
+// without JavaScript. The code box is as wide as its longest line, so it never
+// scrolls horizontally itself: the `pre` does. Its scrollbar gutter is
+// reserved, so the scrollbar doesn't make the lines overflow.
+.code-collapse {
+    // Don't anchor scrolling on the code, so shrinking it keeps the button at
+    // the same place on screen instead of leaving the page scrolled past it.
+    > pre {
+        overflow-anchor: none;
+    }
+
+    > pre > code {
+        max-height: 30em;
+        overflow-x: hidden;
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+    }
+
+    &:has(input:checked) > pre > code {
+        max-height: none;
+        overflow: visible;
+    }
+}
+
+.code-collapse-button {
+    display: block;
+    width: fit-content;
+    position: relative;
+    cursor: pointer;
+    user-select: none;
+
+    &:has(input:focus-visible) {
+        outline: 2px solid $link-base-color;
+    }
+
+    // Hidden, but still focusable and toggled by clicking the label.
+    input {
+        position: absolute;
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    &::after {
+        content: "expand";
+    }
+
+    &:hover::after {
+        text-decoration: underline;
+    }
+
+    &:has(input:checked)::after {
+        content: "shrink";
+    }
+}
+
+// Terminal sessions (`console` code blocks, see src/highlight/console.rs).
+// The prompt is not selectable, so copying a command doesn't copy it. Some
+// programs are colored like in a terminal, with the ANSI colors of GitHub's
+// terminal, to match the highlight theme.
+:root {
+    --term-red: #cf222e;
+    --term-green: #1a7f37;
+    --term-yellow: #9a6700;
+    --term-blue: #0969da;
+    --term-cyan: #1b7c83;
+    --term-bright: #000000;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --term-red: #ff7b72;
+        --term-green: #56d364;
+        --term-yellow: #e3b341;
+        --term-blue: #79c0ff;
+        --term-cyan: #56d4dd;
+        --term-bright: #ffffff;
+    }
+}
+
+pre > code {
+    .term-prompt {
+        color: color-mix(in oklab, var(--code-fg), var(--code-bg) 40%);
+        user-select: none;
+    }
+    .term-bold { font-weight: bold; }
+    .term-red { color: var(--term-red); }
+    .term-green { color: var(--term-green); }
+    .term-yellow { color: var(--term-yellow); }
+    .term-blue { color: var(--term-blue); }
+    .term-cyan { color: var(--term-cyan); }
+    .term-bright { color: var(--term-bright); }
 }
 
 // On narrow screens, where the column takes the whole screen, code blocks
@@ -112,4 +246,140 @@ h5 .anchor {
   display: block;
   content: "Footnotes:";
   margin-top: 3em;
+}
+
+// Footnotes rendered where they are written (`footnotes:` in the front matter
+// of a post, see src/footnotes.rs).
+$sidenote-width: 220px;
+$sidenote-gap: $spacing-unit;
+// Wide enough for the text column, the gap and the sidenotes, with the
+// wrapper padding on both sides.
+$on-sidenotes: 1100px;
+
+.footnote {
+  margin: 0 0 $spacing-unit / 2;
+  padding-left: $spacing-unit / 2;
+  border-left: 2px solid $border-color-01;
+  color: $brand-color-dark;
+  font-size: $small-font-size;
+
+  > summary {
+    cursor: pointer;
+    color: $brand-color;
+  }
+
+  // The number is in the left padding of the body, beside its first line.
+  .footnote-body {
+    position: relative;
+    padding-left: 1.5em;
+  }
+
+  .footnote-num {
+    position: absolute;
+    left: 0;
+    top: 0.6em;
+  }
+
+  p, ul, ol, pre {
+    margin-bottom: $spacing-unit / 4;
+  }
+
+  :last-child {
+    margin-bottom: 0;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .footnote {
+    color: $brand-color;
+  }
+}
+
+// The summary of a folded note already says its number.
+details.footnote {
+  display: inline-flex;
+  align-items: baseline;
+  padding-left: $spacing-unit / 4;
+  position: relative;
+
+  p:first-of-type {
+      margin-top: 0;
+  }
+
+  .footnote-body {
+    padding-left: 0;
+  }
+
+  summary::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    height: 100%;
+  }
+
+  .footnote-num {
+    display: none;
+  }
+}
+details.footnote[open] {
+  summary > span {
+      display: none;
+  }
+}
+
+// A block with sidenotes, which come before it. On narrow screens the notes
+// are put back after it, as `inline` or `fold` notes.
+.fn-group {
+  display: flex;
+  flex-direction: column;
+
+  > .footnote {
+    order: 1;
+  }
+}
+
+@media screen and (min-width: $on-sidenotes) {
+  // Shift the column to the left, leaving room for the notes on the right.
+  .page-content .wrapper:has(.sidenote) {
+    padding-right: $spacing-unit + $sidenote-gap + $sidenote-width;
+  }
+
+  // Not a flex container, nor a block formatting context, so the notes float
+  // beside the following blocks too, and push each other down.
+  .fn-group {
+    display: block;
+  }
+
+  .footnote.sidenote {
+    float: right;
+    clear: right;
+    width: $sidenote-width;
+    margin-right: -($sidenote-gap + $sidenote-width);
+    margin-bottom: $spacing-unit / 2;
+    padding-left: 0;
+    border-left: 0;
+
+    > summary {
+      display: none;
+    }
+
+    // Unfold the `<details>` of a `sidenote, fold` note.
+    &::details-content {
+      display: block;
+      content-visibility: visible;
+    }
+
+    .footnote-body {
+      padding-left: 1em;
+    }
+
+    .footnote-num {
+      display: block;
+      top: 0;
+    }
+
+    .footnote-num + * {
+      margin-top: 0;
+    }
+  }
 }

@@ -1,6 +1,7 @@
 //! Loading of posts and pages from disk.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -13,6 +14,50 @@ pub struct FrontMatter {
     pub modified_date: Option<String>,
     pub layout: Option<String>,
     pub permalink: Option<String>,
+    /// A git repository with the reference code of a post, relative to the
+    /// site root, that code blocks can link to (see `code_source.rs`). It can
+    /// end with `@<rev>`, the revision (a branch, tag or commit) that the code
+    /// blocks refer to, `HEAD` by default; e.g. `code/repo@main`.
+    pub source: Option<String>,
+    /// Where footnotes are rendered (see [`Footnotes`]), e.g. `sidenote, fold`.
+    pub footnotes: Option<String>,
+    /// The image shown in link previews (`og:image`): a path in `static/`,
+    /// like `/assets/post/cover.png`, or an absolute URL.
+    pub image: Option<String>,
+}
+
+/// Where the footnotes of a post are rendered, chosen with the `footnotes` key
+/// of the front matter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Footnotes {
+    /// In a list at the end of the post (`bottom`, the default).
+    #[default]
+    Bottom,
+    /// In an aside right after the block it is written after (`inline`).
+    Inline,
+    /// Like `Inline`, but folded in a `<details>` (`fold`).
+    Fold,
+    /// In the right margin, beside the block it is written after, on screens
+    /// wide enough, and as the fallback otherwise (`sidenote, inline` or
+    /// `sidenote, fold`; `sidenote` alone falls back to `inline`).
+    Sidenote { fold: bool },
+}
+
+impl Footnotes {
+    pub fn parse(s: &str) -> Result<Footnotes> {
+        let modes: Vec<&str> = s.split(',').map(str::trim).collect();
+        Ok(match modes[..] {
+            ["bottom"] => Footnotes::Bottom,
+            ["inline"] => Footnotes::Inline,
+            ["fold"] => Footnotes::Fold,
+            ["sidenote"] | ["sidenote", "inline"] => Footnotes::Sidenote { fold: false },
+            ["sidenote", "fold"] => Footnotes::Sidenote { fold: true },
+            _ => bail!(
+                "invalid `footnotes: {s}`, expected one of `bottom`, `inline`, `fold`, \
+                 `sidenote`, `sidenote, inline` or `sidenote, fold`"
+            ),
+        })
+    }
 }
 
 pub struct Post {
@@ -24,6 +69,17 @@ pub struct Post {
     /// e.g. `/2022/10/21/bf_compiler-part1.html`
     pub url: String,
     pub markdown: String,
+    pub source_repo: Option<PathBuf>,
+    /// The revision of `source_repo` that code blocks refer to.
+    pub code_rev: Option<String>,
+    pub footnotes: Footnotes,
+    /// See [`FrontMatter::image`].
+    pub image: Option<String>,
+    pub path: PathBuf,
+    /// The whole file, front matter included.
+    pub text: Arc<str>,
+    /// The byte offset of `markdown` in `text`.
+    pub body_offset: usize,
 }
 
 pub struct Page {
@@ -78,7 +134,7 @@ pub fn load_posts(dir: &Path) -> Result<Vec<Post>> {
     Ok(posts)
 }
 
-fn load_post(path: &Path) -> Result<Post> {
+pub fn load_post(path: &Path) -> Result<Post> {
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();
     // The slug is the file name without the `YYYY-MM-DD-` prefix.
     let slug = name
@@ -98,6 +154,13 @@ fn load_post(path: &Path) -> Result<Post> {
     // Like Jekyll's default permalink `/:year/:month/:day/:title.html`, which
     // uses the date from the front matter, not from the file name.
     let url = format!("/{}/{}.html", date.format("%Y/%m/%d"), slug);
+    let footnotes = fm.footnotes.as_deref().map(Footnotes::parse).transpose()?;
+    let (source_repo, code_rev) = match fm.source.as_deref().map(|s| s.split_once('@')) {
+        None => (None, None),
+        Some(None) => (fm.source.map(PathBuf::from), None),
+        Some(Some((dir, rev))) => (Some(PathBuf::from(dir)), Some(rev.to_string())),
+    };
+    let body_offset = body.as_ptr() as usize - text.as_ptr() as usize;
     Ok(Post {
         name,
         title,
@@ -105,6 +168,13 @@ fn load_post(path: &Path) -> Result<Post> {
         modified_date,
         url,
         markdown: body.to_string(),
+        source_repo,
+        code_rev,
+        footnotes: footnotes.unwrap_or_default(),
+        image: fm.image,
+        path: path.to_path_buf(),
+        body_offset,
+        text: text.into(),
     })
 }
 

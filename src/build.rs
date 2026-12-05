@@ -8,9 +8,12 @@ use serde::Serialize;
 use serde_json::json;
 use walkdir::WalkDir;
 
+use crate::code_source::{Origin, Repo};
 use crate::config::Config;
-use crate::content::{self, Post};
+use crate::content::{self, Footnotes, Post};
+use crate::diagnostic::Diagnostic;
 use crate::highlight::{self, escape_html};
+use crate::markdown::CodeSources;
 use crate::{feed, markdown, reading_time};
 
 pub struct RenderedPost {
@@ -34,6 +37,9 @@ struct Seo {
     url: String,
     og_type: &'static str,
     published_time: Option<String>,
+    modified_time: Option<String>,
+    /// An absolute URL.
+    image: Option<String>,
     json_ld: String,
 }
 
@@ -42,7 +48,9 @@ fn seo(
     title: Option<&str>,
     url: &str,
     date: Option<DateTime<Utc>>,
+    modified_date: Option<DateTime<Utc>>,
     description: Option<&str>,
+    image: Option<&str>,
 ) -> Seo {
     let url = format!("{}{}", config.url, url);
     let is_home = url == format!("{}/", config.url);
@@ -52,6 +60,14 @@ fn seo(
         None => config.title.clone(),
     };
     let published_time = date.map(|d| d.to_rfc3339());
+    let modified_time = modified_date.map(|d| d.to_rfc3339());
+    let image = image.map(|i| {
+        if i.starts_with('/') {
+            format!("{}{i}", config.url)
+        } else {
+            i.to_string()
+        }
+    });
 
     let mut ld = json!({
         "@context": "https://schema.org",
@@ -64,13 +80,16 @@ fn seo(
     } else if let Some(date) = &published_time {
         ld["@type"] = json!("BlogPosting");
         ld["datePublished"] = json!(date);
-        ld["dateModified"] = json!(date);
+        ld["dateModified"] = json!(modified_time.as_ref().unwrap_or(date));
         ld["mainEntityOfPage"] = json!({ "@type": "WebPage", "@id": url });
     } else {
         ld["@type"] = json!("WebPage");
     }
     if let Some(d) = description {
         ld["description"] = json!(d);
+    }
+    if let Some(i) = &image {
+        ld["image"] = json!(i);
     }
 
     Seo {
@@ -83,6 +102,8 @@ fn seo(
             "website"
         },
         published_time,
+        modified_time,
+        image,
         // Escape `</` so the JSON can't close the script tag.
         json_ld: ld.to_string().replace("</", "<\\/"),
         url,
@@ -164,9 +185,34 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Build the site in `root` into the `out` directory. `dev_script` is HTML
-/// injected at the end of every page, used by the dev server for live reload.
-pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
+pub struct BuildOptions<'a> {
+    /// The directory with the site's sources.
+    pub root: &'a Path,
+    /// The directory the site is built into.
+    pub out: &'a Path,
+    /// HTML injected at the end of every page, used by the dev server for
+    /// live reload.
+    pub dev_script: Option<&'a str>,
+    /// Whether to minify the generated CSS.
+    pub minify: bool,
+}
+
+pub struct BuildOutput {
+    /// Warnings found while building, for the caller to print.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The `url` of the site configuration, which absolute URLs start with.
+    pub site_url: String,
+}
+
+/// Build the site.
+pub fn build(options: &BuildOptions) -> Result<BuildOutput> {
+    let &BuildOptions {
+        root,
+        out,
+        dev_script,
+        minify,
+    } = options;
+    let mut diagnostics = Vec::new();
     let config = Config::load(&root.join("site.toml"))?;
     let posts = content::load_posts(&root.join("posts"))?;
     let pages = content::load_pages(&root.join("pages"))?;
@@ -193,9 +239,23 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
 
     let posts: Vec<RenderedPost> = posts
         .into_iter()
-        .map(|post| {
-            let r = markdown::render(&post.markdown, &resolve_link)
+        .map(|post| -> Result<_> {
+            let repo = post
+                .source_repo
+                .as_ref()
+                .map(|dir| Repo::open(&root.join(dir), post.code_rev.as_deref()))
+                .transpose()?;
+            let sources = CodeSources {
+                repo: repo.as_ref(),
+                origin: Some(Origin {
+                    path: &post.path,
+                    text: &post.text,
+                    body_offset: post.body_offset,
+                }),
+            };
+            let r = markdown::render(&post.markdown, &resolve_link, &sources, post.footnotes)
                 .with_context(|| format!("rendering post {}", post.name))?;
+            diagnostics.extend(r.diagnostics);
             Ok(RenderedPost {
                 post,
                 html: r.html,
@@ -210,13 +270,24 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
     std::fs::create_dir_all(out)?;
     copy_dir(&root.join("static"), out)?;
 
+    let css_style = if minify {
+        grass::OutputStyle::Compressed
+    } else {
+        grass::OutputStyle::Expanded
+    };
     let css = grass::from_path(
         root.join("sass/main.scss"),
-        &grass::Options::default().load_path(root.join("sass")),
+        &grass::Options::default()
+            .load_path(root.join("sass"))
+            .style(css_style),
     )
     .map_err(|e| anyhow::anyhow!("compiling sass: {e}"))?;
     write(out, "/assets/css/style.css", &css)?;
-    write(out, "/assets/css/highlight.css", &highlight::css()?)?;
+    write(
+        out,
+        "/assets/css/highlight.css",
+        &highlight::css(css_style)?,
+    )?;
 
     let nav_pages: Vec<NavPage> = pages
         .iter()
@@ -257,12 +328,23 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
             reading_time => reading_time::minutes(&p.html),
             content => p.html.clone(),
         };
+        if let Some(image) = post.image.as_deref().filter(|i| i.starts_with('/')) {
+            let path = root.join("static").join(image.trim_start_matches('/'));
+            anyhow::ensure!(
+                path.is_file(),
+                "{}: image {image:?} not found at {}",
+                post.path.display(),
+                path.display()
+            );
+        }
         let seo = seo(
             &config,
             Some(&post.title),
             &post.url,
             Some(post.date),
+            post.modified_date,
             Some(&p.excerpt),
+            post.image.as_deref(),
         );
         let html = render("post", page, seo).with_context(|| format!("rendering {}", post.url))?;
         write(out, &post.url, &html)?;
@@ -270,7 +352,14 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
 
     for page in &pages {
         let content = if page.is_markdown {
-            markdown::render(&page.body, &resolve_link)?.html
+            let r = markdown::render(
+                &page.body,
+                &resolve_link,
+                &CodeSources::default(),
+                Footnotes::Bottom,
+            )?;
+            diagnostics.extend(r.diagnostics);
+            r.html
         } else {
             page.body.clone()
         };
@@ -279,12 +368,23 @@ pub fn build(root: &Path, out: &Path, dev_script: Option<&str>) -> Result<()> {
             url => page.url.clone(),
             content => content,
         };
-        let seo = seo(&config, page.title.as_deref(), &page.url, page.date, None);
+        let seo = seo(
+            &config,
+            page.title.as_deref(),
+            &page.url,
+            page.date,
+            None,
+            None,
+            None,
+        );
         let html = render(&page.layout, ctx, seo)
             .with_context(|| format!("rendering {}", page.source.display()))?;
         write(out, &page.url, &html)?;
     }
 
     write(out, "/feed.xml", &feed::atom(&config, &posts))?;
-    Ok(())
+    Ok(BuildOutput {
+        diagnostics,
+        site_url: config.url,
+    })
 }

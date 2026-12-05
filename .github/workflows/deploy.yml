@@ -8,29 +8,56 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Cancel outdated runs of the same PR or branch, but never a deploy in
+# progress (the deploy job has its own concurrency group below).
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked
+      - name: Test
+        run: cargo test --locked
+
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: true
+          fetch-depth: 0
       - uses: Swatinem/rust-cache@v2
       - name: Build
-        run: cargo run --release -- build
-      - uses: actions/upload-pages-artifact@v3
+        run: cargo run --release --locked -- build --deny-warnings
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
     if: github.event_name != 'pull_request'
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

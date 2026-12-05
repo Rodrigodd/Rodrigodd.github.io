@@ -198,7 +198,7 @@ machine code:
 [Netwide Assembler]: https://www.nasm.us/
 [objdump]: https://linux.die.net/man/1/objdump
 
-```shell
+```console
 $ nasm add1.s -felf64
 $ objdump -M intel -d add1.o
 

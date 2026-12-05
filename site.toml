@@ -5,6 +5,9 @@ url = "https://rodrigodd.github.io"
 date_format = "%b %-d, %Y"
 # Number of posts in feed.xml (jekyll-feed's default).
 feed_limit = 10
+# `console` code blocks that are run by `cargo run -- console` show their
+# repository in this directory, instead of the temporary checkout they run in.
+console_projects_dir = "/home/rodrigodd/Projects"
 
 # Links in the page header, before the pages (like "About").
 [[header_links]]

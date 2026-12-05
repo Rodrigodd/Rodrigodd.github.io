@@ -1,69 +1,119 @@
 mod build;
+mod code_source;
 mod config;
 mod content;
+mod diagnostic;
 mod feed;
+mod footnotes;
 mod highlight;
 mod markdown;
 mod reading_time;
+mod run_console;
 mod serve;
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
 
-const USAGE: &str = "\
-usage: site <command> [options]
+use crate::build::BuildOptions;
+use crate::diagnostic::MessageFormat;
 
-commands:
-  build    build the site into _site/
-  serve    build, serve the site and rebuild it on changes
+#[derive(Parser)]
+#[command(about = "Build and serve the site")]
+struct Cli {
+    /// How warnings are printed.
+    #[arg(long, value_enum, global = true, default_value_t = MessageFormat::Human)]
+    message_format: MessageFormat,
 
-serve options:
-  --bind <ip>    address to listen on (default: 127.0.0.1), e.g. `0.0.0.0` for
-                 all IPv4 interfaces, or `::` for all IPv6 (and, on most
-                 systems, IPv4) interfaces; can be repeated
-  --port <port>  port to listen on (default: 4000)";
+    /// Don't minify the generated CSS, keeping it readable.
+    #[arg(long, global = true)]
+    no_minify: bool,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Build the site into _site/.
+    Build {
+        /// Fail if the build has any warnings, after printing them (the site
+        /// is still written).
+        #[arg(long)]
+        deny_warnings: bool,
+    },
+    /// Build, serve the site and rebuild it on changes.
+    Serve {
+        /// Address to listen on, e.g. `0.0.0.0` for all IPv4 interfaces, or
+        /// `::` for all IPv6 (and, on most systems, IPv4) interfaces; can be
+        /// repeated [default: 127.0.0.1]
+        #[arg(long = "bind", value_name = "IP")]
+        addrs: Vec<IpAddr>,
+        /// Port to listen on.
+        #[arg(long, default_value_t = 4000)]
+        port: u16,
+    },
+    /// Run the commands of `console` code blocks with a `source`, and update
+    /// their output in the posts (see `src/run_console.rs`).
+    Console {
+        /// The posts to update.
+        #[arg(required = true)]
+        posts: Vec<PathBuf>,
+        /// Don't write the posts, only print a diff of the changes, and fail
+        /// if there are any.
+        #[arg(long)]
+        check: bool,
+        /// Only run the block whose opening fence is at this line.
+        #[arg(long)]
+        line: Option<usize>,
+    },
+}
 
 fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
     let root = Path::new(".");
     let out = Path::new("_site");
-    let mut args = std::env::args().skip(1);
-    let command = args.next();
-    match command.as_deref() {
-        Some("build") => {
-            build::build(root, out, None)?;
-            println!("site built into {}", out.display());
-        }
-        Some("serve") => {
-            let mut addrs = Vec::new();
-            let mut port = 4000;
-            while let Some(arg) = args.next() {
-                let mut value = || {
-                    args.next()
-                        .with_context(|| format!("missing value for {arg}"))
-                };
-                match arg.as_str() {
-                    "--bind" => {
-                        let ip = value()?;
-                        addrs.push(
-                            ip.parse()
-                                .with_context(|| format!("invalid IP address {ip:?}"))?,
-                        );
-                    }
-                    "--port" => {
-                        let p = value()?;
-                        port = p.parse().with_context(|| format!("invalid port {p:?}"))?;
-                    }
-                    _ => bail!("unknown option {arg}\n\n{USAGE}"),
-                }
+    match cli.command {
+        Command::Build { deny_warnings } => {
+            let output = build::build(&BuildOptions {
+                root,
+                out,
+                dev_script: None,
+                minify: !cli.no_minify,
+            })?;
+            for d in &output.diagnostics {
+                d.emit(cli.message_format);
             }
+            println!("site built into {}", out.display());
+            let n = output.diagnostics.len();
+            if deny_warnings && n > 0 {
+                let s = if n == 1 { "" } else { "s" };
+                anyhow::bail!("{n} warning{s} found, and `--deny-warnings` was given");
+            }
+        }
+        Command::Serve { mut addrs, port } => {
             if addrs.is_empty() {
                 addrs.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
             }
-            serve::serve(root, out, &addrs, port)?
+            serve::serve(root, out, &addrs, port, cli.message_format, !cli.no_minify)?
         }
-        _ => bail!("{USAGE}"),
+        Command::Console { posts, check, line } => {
+            let config = config::Config::load(&root.join("site.toml"))?;
+            let opts = run_console::RunOptions {
+                check,
+                line,
+                projects_dir: config.console_projects_dir,
+            };
+            let mut changed = 0;
+            for post in &posts {
+                changed += run_console::run_post(post, root, &opts)?;
+            }
+            if check && changed > 0 {
+                anyhow::bail!("the output of {changed} block(s) changed");
+            }
+            eprintln!("{changed} block(s) changed");
+        }
     }
     Ok(())
 }
